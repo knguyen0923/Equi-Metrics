@@ -101,4 +101,9 @@ app.include_router(billing.router)
 async def health():
     # Deliberately does not touch Mongo, so a slow/unreachable Atlas cluster
     # can't cause Render's health check to flap the service.
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        # TEMP debug fields — remove once the Resend env var issue is confirmed fixed.
+        "resend_configured": bool(settings.resend_api_key),
+        "resend_from": settings.resend_from_email,
+    }
