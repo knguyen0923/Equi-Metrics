@@ -183,3 +183,25 @@ def test_format_report_labels_unfair_and_approximate_rows():
     text = format_report(agg, baselines, n_races=1)
     assert "zero_shot" in text and "Favorite" in text
     assert "not a fair opponent" in text and "approximate" in text
+
+
+def test_done_keys_ignores_transient_failures_so_resume_retries_them(tmp_path):
+    path = tmp_path / "r.jsonl"
+    good = {"config": "zero_shot", "run": 0, "race_key": "r1", "error": None}
+    down = {"config": "zero_shot", "run": 0, "race_key": "r2", "error": "transient: Ollama unreachable"}
+    bad_output = {"config": "zero_shot", "run": 0, "race_key": "r3", "error": "missing runner: A"}
+    path.write_text("\n".join(json.dumps(r) for r in (good, down, bad_output)) + "\n")
+    assert done_keys(path) == {("zero_shot", 0, "r1"), ("zero_shot", 0, "r3")}
+
+
+def test_run_all_retries_transient_rows_and_load_rows_keeps_the_latest(tmp_path):
+    from scripts.eval_llm_ranker import _load_rows
+
+    out = tmp_path / "r.jsonl"
+    pool = [("r1", three("r1"))]
+    run_all(lambda run: FakeLLMClient([TransientLLMError("down")]), ["zero_shot"], 1, pool, [], out, log=lambda m: None)
+    fake = FakeLLMClient([ok("r1-h0", "r1-h1", "r1-h2")])
+    run_all(lambda run: fake, ["zero_shot"], 1, pool, [], out, log=lambda m: None)
+    assert len(fake.calls) == 1 and len(out.read_text().splitlines()) == 2
+    rows = _load_rows(out)
+    assert len(rows) == 1 and rows[0]["valid"] is True

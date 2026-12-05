@@ -57,7 +57,13 @@ def true_order(race_df: pd.DataFrame) -> list[str]:
     return ordered["runner_horse"].tolist()
 
 
+def _is_transient_failure(row: dict) -> bool:
+    return str(row.get("error") or "").startswith("transient:")
+
+
 def done_keys(path: Path) -> set[tuple[str, int, str]]:
+    """Keys that are finished. Rows that failed only because the backend was
+    unreachable or timed out are not finished: resume retries them."""
     path = Path(path)
     if not path.exists():
         return set()
@@ -65,7 +71,8 @@ def done_keys(path: Path) -> set[tuple[str, int, str]]:
     for line in path.read_text().splitlines():
         if line.strip():
             row = json.loads(line)
-            keys.add((row["config"], row["run"], row["race_key"]))
+            if not _is_transient_failure(row):
+                keys.add((row["config"], row["run"], row["race_key"]))
     return keys
 
 
@@ -197,7 +204,12 @@ def _load_rows(path: Path) -> list[dict]:
     path = Path(path)
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    latest: dict[tuple, dict] = {}  # a retried key replaces its earlier transient-failure row
+    for line in path.read_text().splitlines():
+        if line.strip():
+            row = json.loads(line)
+            latest[(row["config"], row["run"], row["race_key"])] = row
+    return list(latest.values())
 
 
 def cmd_run(args) -> int:
