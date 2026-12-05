@@ -16,6 +16,7 @@ The card only ever reads ALLOWED columns, so a forbidden value cannot
 reach the prompt even if a caller passes extra columns.
 """
 
+import re
 from dataclasses import dataclass
 
 import pandas as pd
@@ -91,6 +92,9 @@ IGNORED_COLUMNS = frozenset(
 _NONPOSITIVE_IS_MISSING = {"runner_or", "runner_sp_dec"}
 
 
+_COUNTRY_SUFFIX = re.compile(r"\s*\([A-Za-z]{2,4}\)$")
+
+
 @dataclass(frozen=True)
 class RaceCard:
     text: str
@@ -118,7 +122,13 @@ def _letters(index: int) -> str:
     return out
 
 
-def build_race_card(race_df: pd.DataFrame, anonymize: bool = False) -> RaceCard:
+def build_race_card(
+    race_df: pd.DataFrame, anonymize: bool = False, strip_country_suffix: bool = False
+) -> RaceCard:
+    """strip_country_suffix shows "Foo" instead of "Foo (GB)". Models tend to
+    drop the suffix when answering, which strict name validation would count
+    as an invented horse; label_to_name maps back to the real name. If
+    stripping would make two names in the race identical, full names are kept."""
     df = race_df.copy()
     if "runner_draw" in df.columns:
         df = df.sort_values(["runner_draw", "runner_horse"], na_position="last", kind="stable")
@@ -133,10 +143,17 @@ def build_race_card(race_df: pd.DataFrame, anonymize: bool = False) -> RaceCard:
     lines.append(f"runners={len(df)}")
     lines.append("")
 
+    names = [str(n) for n in df["runner_horse"]]
+    short = [_COUNTRY_SUFFIX.sub("", n) for n in names]
+    use_short = strip_country_suffix and len(set(short)) == len(short)
+
     label_to_name: dict[str, str] = {}
     labels: list[str] = []
     for i, name in enumerate(df["runner_horse"]):
-        label = f"Horse {_letters(i)}" if anonymize else str(name)
+        if anonymize:
+            label = f"Horse {_letters(i)}"
+        else:
+            label = short[i] if use_short else str(name)
         label_to_name[label] = str(name)
         labels.append(label)
         fields = ", ".join(f"{col}={_format(col, df[col].iloc[i])}" for col in runner_cols)

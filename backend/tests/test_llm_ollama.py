@@ -62,3 +62,46 @@ def test_4xx_is_permanent():
 def test_malformed_body_is_permanent():
     with pytest.raises(LLMError):
         make(lambda r: httpx.Response(200, json={"oops": 1})).complete("S", "U")
+
+
+def test_temperature_and_seed_reach_the_request():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "x"}})
+
+    OllamaClient(
+        model="m", base_url="http://ollama.test", transport=httpx.MockTransport(handler), temperature=0.7, seed=3
+    ).complete("S", "U")
+    assert seen["body"]["options"] == {"temperature": 0.7, "seed": 3}
+
+
+def test_defaults_are_deterministic_with_no_seed():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "x"}})
+
+    make(handler).complete("S", "U")
+    assert seen["body"]["options"] == {"temperature": 0}
+
+
+def test_num_ctx_and_num_predict_reach_the_request_only_when_set():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "x"}})
+
+    OllamaClient(
+        model="m",
+        base_url="http://ollama.test",
+        transport=httpx.MockTransport(handler),
+        num_ctx=16384,
+        num_predict=512,
+    ).complete("S", "U")
+    assert seen["body"]["options"] == {"temperature": 0.0, "num_ctx": 16384, "num_predict": 512}
+    make(handler).complete("S", "U")
+    assert "num_ctx" not in seen["body"]["options"] and "num_predict" not in seen["body"]["options"]

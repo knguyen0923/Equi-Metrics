@@ -81,3 +81,24 @@ def test_sentinels_render_as_na():
     text = build_race_card(df).text
     assert "runner_or=n/a" in text and "runner_sp_dec=n/a" in text and "runner_draw=n/a" in text
     assert "runner_or=80.00" in text and "runner_sp_dec=4.50" in text
+
+
+def _named(names):
+    return pd.DataFrame({"runner_horse": names, "race_course": ["Ascot"] * len(names)})
+
+
+def test_strip_country_suffix_shows_short_names_and_maps_back():
+    card = build_race_card(_named(["Foo (GB)", "Bar (IRE)", "Baz"]), strip_country_suffix=True)
+    assert sorted(card.horses) == ["Bar", "Baz", "Foo"]
+    assert "(GB)" not in card.text and "(IRE)" not in card.text
+    assert card.label_to_name["Foo"] == "Foo (GB)"
+
+
+def test_strip_country_suffix_keeps_full_names_if_short_names_collide():
+    card = build_race_card(_named(["Foo (GB)", "Foo (IRE)"]), strip_country_suffix=True)
+    assert sorted(card.horses) == ["Foo (GB)", "Foo (IRE)"]
+
+
+def test_anonymize_wins_over_strip():
+    card = build_race_card(_named(["Foo (GB)", "Bar (IRE)"]), anonymize=True, strip_country_suffix=True)
+    assert card.horses == ["Horse A", "Horse B"]

@@ -224,6 +224,18 @@ indicative, not as the model's true no-leak accuracy. This also means the
 64.8% (notebook) and ~71% (earlier 100-race check) figures above were very
 likely inflated by the same leak, and the 76.5% here is on the full set.
 
+Provenance check (2026-12-05): the notebook never states what `runner_rpr` /
+`runner_tsr` are, and its leakage audit (section 6.3) only looks for
+`runner_time`, `race_winning_time_detail` and `runner_comment`, not the
+ratings. Its own lift table (section 5) shows rank-1 by RPR at 3.93x the
+base win rate and by TSR at 3.57x, versus 1.54x for official rating and
+1.11x for Elo. The raw source is `racingapidata.csv`, whose field
+documentation is not in this repo, so "post-race rating" is a strong
+inference from the numbers, not a documented fact. To close it out, check
+the data provider's field description for `rpr` / `tsr` on results records.
+Pedigree aggregates (`*_avg_rpr`) are built with `expanding().mean().shift(1)`
+so they only use earlier races and are not affected.
+
 Consequences for the roadmap:
 
 - RPR/TSR and their derivatives are **forbidden** on the LLM race card
