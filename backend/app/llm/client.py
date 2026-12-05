@@ -1,0 +1,101 @@
+"""LLM client interface plus a retry/circuit-breaker wrapper.
+
+Sync on purpose: the eval scripts are sync, and a FastAPI route can call
+this from a threadpool later. Backends map their own failures onto two
+error types so ResilientClient never needs to know about httpx or boto3:
+TransientLLMError (timeouts, 5xx, throttling — worth retrying) and
+LLMError (bad request, auth — retrying won't help and says nothing about
+whether the service is up).
+"""
+
+import time
+from dataclasses import dataclass
+from typing import Protocol
+
+import httpx
+
+
+class LLMError(Exception):
+    """Permanent failure: do not retry, do not count toward the breaker."""
+
+
+class TransientLLMError(LLMError):
+    """Temporary failure: retry, and count toward the breaker."""
+
+
+class CircuitOpenError(LLMError):
+    """Raised without calling the backend while the breaker is open."""
+
+
+@dataclass(frozen=True)
+class LLMResponse:
+    text: str
+    input_tokens: int
+    output_tokens: int
+    latency_s: float
+
+
+class LLMClient(Protocol):
+    def complete(self, system: str, user: str) -> LLMResponse: ...
+
+
+class CircuitBreaker:
+    """Closed -> open after `failure_threshold` consecutive failures; after
+    `cooldown_s` it goes half-open and lets calls through: one success
+    closes it, one failure reopens it immediately. Not thread-safe and does
+    not limit concurrent half-open trials (fine for scripts; revisit in
+    Phase 4 when requests are concurrent)."""
+
+    def __init__(self, failure_threshold: int = 5, cooldown_s: float = 30.0, clock=time.monotonic):
+        self._threshold = failure_threshold
+        self._cooldown = cooldown_s
+        self._clock = clock
+        self._failures = 0
+        self._opened_at: float | None = None
+
+    def allow(self) -> bool:
+        if self._opened_at is None:
+            return True
+        return self._clock() - self._opened_at >= self._cooldown  # half-open
+
+    def record_success(self) -> None:
+        self._failures = 0
+        self._opened_at = None
+
+    def record_failure(self) -> None:
+        self._failures += 1
+        if self._opened_at is not None or self._failures >= self._threshold:
+            self._opened_at = self._clock()  # (re)open
+
+
+class ResilientClient:
+    def __init__(
+        self,
+        inner: LLMClient,
+        retries: int = 1,
+        breaker: CircuitBreaker | None = None,
+        backoff_s: float = 0.5,
+        sleep=time.sleep,
+    ):
+        self.inner = inner
+        self._retries = retries
+        self._breaker = breaker or CircuitBreaker()
+        self._backoff_s = backoff_s
+        self._sleep = sleep
+
+    def complete(self, system: str, user: str) -> LLMResponse:
+        if not self._breaker.allow():
+            raise CircuitOpenError("LLM circuit breaker is open")
+        attempt = 0
+        while True:
+            try:
+                response = self.inner.complete(system, user)
+            except TransientLLMError:
+                attempt += 1
+                if attempt > self._retries:
+                    self._breaker.record_failure()
+                    raise
+                self._sleep(self._backoff_s)
+                continue
+            self._breaker.record_success()
+            return response
