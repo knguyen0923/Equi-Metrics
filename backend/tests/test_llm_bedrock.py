@@ -63,3 +63,9 @@ def test_network_timeouts_are_transient():
 def test_malformed_response_is_permanent():
     with pytest.raises(LLMError):
         make(StubBedrock({"nope": 1})).complete("S", "U")
+
+
+def test_temperature_reaches_inference_config():
+    stub = StubBedrock({"output": {"message": {"content": [{"text": "x"}]}}, "usage": {}})
+    BedrockClient(model_id="m", region="us-east-1", client=stub, temperature=0.7).complete("S", "U")
+    assert stub.kwargs["inferenceConfig"]["temperature"] == 0.7

@@ -105,7 +105,8 @@ class OllamaClient:
     """Local Ollama via its HTTP chat API. think=False turns off the
     reasoning preamble on thinking models (e.g. Qwen3.x) so responses are
     just the answer; temperature 0 keeps eval runs as repeatable as the
-    model allows."""
+    model allows. Repeated eval runs pass temperature > 0 plus a per-run
+    seed so runs differ but stay reproducible."""
 
     def __init__(
         self,
@@ -113,12 +114,19 @@ class OllamaClient:
         base_url: str = "http://localhost:11434",
         timeout: float = 60.0,
         transport: httpx.BaseTransport | None = None,
+        temperature: float = 0.0,
+        seed: int | None = None,
     ):
         self._model = model
+        self._temperature = temperature
+        self._seed = seed
         self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
 
     def complete(self, system: str, user: str) -> LLMResponse:
         started = time.perf_counter()
+        options = {"temperature": self._temperature}
+        if self._seed is not None:
+            options["seed"] = self._seed
         try:
             response = self._http.post(
                 "/api/chat",
@@ -130,7 +138,7 @@ class OllamaClient:
                     ],
                     "stream": False,
                     "think": False,
-                    "options": {"temperature": 0},
+                    "options": options,
                 },
             )
         except (httpx.TimeoutException, httpx.TransportError) as exc:
@@ -168,8 +176,11 @@ class BedrockClient:
     lazily so the app (and tests, which inject a stub) never need AWS
     config. Retries are left to ResilientClient (max_attempts=0 here)."""
 
-    def __init__(self, model_id: str, region: str, timeout: float = 60.0, client=None):
+    def __init__(
+        self, model_id: str, region: str, timeout: float = 60.0, client=None, temperature: float = 0.0
+    ):
         self._model_id = model_id
+        self._temperature = temperature
         if client is None:
             import boto3
             from botocore.config import Config
@@ -190,7 +201,7 @@ class BedrockClient:
                 modelId=self._model_id,
                 system=[{"text": system}],
                 messages=[{"role": "user", "content": [{"text": user}]}],
-                inferenceConfig={"maxTokens": 2048, "temperature": 0},
+                inferenceConfig={"maxTokens": 2048, "temperature": self._temperature},
             )
         except ClientError as exc:
             code = exc.response.get("Error", {}).get("Code", "")
