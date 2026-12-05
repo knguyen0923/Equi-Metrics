@@ -56,3 +56,9 @@ Retraining, a no-leak model, any route or UI, hosted-model runs (Bedrock needs c
 ## Done when
 
 The comparison table with mean +/- std across 3 runs is in `TAKEAWAYS.md` with a conclusion stating what the numbers show, using the fairness rules above.
+
+## Changes found while piloting (2026-12-05)
+
+- **Country suffix:** the card listed `Monty Beau (GB)`; the model dropped the suffix and strict validation rejected 80% of first zero-shot answers. `build_race_card(strip_country_suffix=True)` now shows short names (falling back to full names if two collide) and maps back for scoring. First-try invalid rate went from 80% to 0% on the pilot.
+- **Context window:** Ollama defaults to 4,096 tokens and silently truncated the ~7.8k-token few-shot prompt, producing 1-2k-token ramblings (50-170 s/call). The eval now sets `num_ctx=16384` and `num_predict=512`; few-shot calls are ~45 s and valid first try.
+- **Timing:** about 10 s (zero-shot), 4 s (anonymized), 45 s (few-shot) per call, so the full run is roughly 15 hours, not the 8-12 first estimated. `--races` scales it down.

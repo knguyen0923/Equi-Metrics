@@ -53,16 +53,18 @@
 **Posting lines covered:** structured output and validation · repeated evaluations and model/prompt comparisons · reporting what the results show.
 
 Tasks:
-- [ ] Prompt the LLM with a race card and ask for a **JSON ranking**, validated by a Pydantic model (e.g. `LLMRanking { order: list[str] }`).
-- [ ] Validator: `order` must be an exact permutation of the race's runners, with no missing, duplicate or invented horses. On failure, retry once with the error message. Count the invalid-output rate as a metric.
-- [ ] `backend/scripts/eval_llm_ranker.py`: a fixed random sample of ~300 races (seeded), N=3 runs per configuration, reporting Top-1, NDCG@3, invalid-output rate, latency and cost.
-- [ ] Configurations to compare:
+- [x] Prompt the LLM with a race card and ask for a **JSON ranking**, validated by a Pydantic model (e.g. `LLMRanking { order: list[str] }`).
+- [x] Validator: `order` must be an exact permutation of the race's runners, with no missing, duplicate or invented horses. On failure, retry once with the error message. Count the invalid-output rate as a metric.
+- [x] `backend/scripts/eval_llm_ranker.py`: a fixed random sample of ~300 races (seeded), N=3 runs per configuration, reporting Top-1, NDCG@3, invalid-output rate, latency and cost.
+- [x] Configurations to compare:
   - XGBRanker (from Phase 0)
   - favorite baseline
   - LLM zero-shot
   - LLM with 3 example races in the prompt (from the training-era data, never the eval sample)
   - LLM with **anonymized horse names** ("Horse A, B, C…"), to check whether it recognizes famous horses and races from its training data
 - [ ] Results table and a short written conclusion in `TAKEAWAYS.md`.
+
+**Status (2026-12-05):** harness built and piloted on branch `phase-1-llm-benchmark`; the full run (300 races x 3 runs x 3 configs, ~15 h locally, resumable) is not done yet, so the results table is still open.
 
 **Done when:** the comparison table exists with mean ± std across runs, and the conclusion states what the numbers show.
 
