@@ -103,11 +103,16 @@ def aggregate(rows: list[dict], configs) -> dict:
 
 
 def build_examples(example_races) -> list[tuple[str, list[str]]]:
-    return [(build_race_card(df).text, true_order(df)) for _, df in example_races]
+    examples = []
+    for _, df in example_races:
+        card = build_race_card(df, strip_country_suffix=True)
+        label_for = {name: label for label, name in card.label_to_name.items()}
+        examples.append((card.text, [label_for[name] for name in true_order(df)]))
+    return examples
 
 
 def run_config_race(client, config: str, run: int, race_key: str, race_df: pd.DataFrame, examples) -> dict:
-    card = build_race_card(race_df, anonymize=(config == "anonymized"))
+    card = build_race_card(race_df, anonymize=(config == "anonymized"), strip_country_suffix=True)
     if config == "few_shot":
         user = few_shot_prompt(card.text, examples)
     else:
