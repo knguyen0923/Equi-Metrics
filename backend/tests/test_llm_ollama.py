@@ -86,3 +86,22 @@ def test_defaults_are_deterministic_with_no_seed():
 
     make(handler).complete("S", "U")
     assert seen["body"]["options"] == {"temperature": 0}
+
+
+def test_num_ctx_and_num_predict_reach_the_request_only_when_set():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "x"}})
+
+    OllamaClient(
+        model="m",
+        base_url="http://ollama.test",
+        transport=httpx.MockTransport(handler),
+        num_ctx=16384,
+        num_predict=512,
+    ).complete("S", "U")
+    assert seen["body"]["options"] == {"temperature": 0.0, "num_ctx": 16384, "num_predict": 512}
+    make(handler).complete("S", "U")
+    assert "num_ctx" not in seen["body"]["options"] and "num_predict" not in seen["body"]["options"]

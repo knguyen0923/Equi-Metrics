@@ -210,7 +210,14 @@ def cmd_run(args) -> int:
 
     def factory(run: int):
         return ResilientClient(
-            OllamaClient(args.model, timeout=args.timeout, temperature=args.temperature, seed=run)
+            OllamaClient(
+                args.model,
+                timeout=args.timeout,
+                temperature=args.temperature,
+                seed=run,
+                num_ctx=args.num_ctx,
+                num_predict=args.num_predict,
+            )
         )
 
     try:
@@ -256,6 +263,8 @@ def main(argv=None) -> int:
     run.add_argument("--configs", nargs="+", default=list(CONFIGS), choices=CONFIGS)
     run.add_argument("--temperature", type=float, default=0.7)
     run.add_argument("--timeout", type=float, default=300.0)
+    run.add_argument("--num-ctx", type=int, default=16384, help="Ollama context window (default 4096 truncates few-shot)")
+    run.add_argument("--num-predict", type=int, default=512, help="max tokens generated per reply")
     run.add_argument("--out", default="results/phase1.jsonl")
     report = sub.add_parser("report", help="aggregate a results file into the comparison table")
     report.add_argument("--out", default="results/phase1.jsonl")

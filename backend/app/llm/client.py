@@ -116,10 +116,17 @@ class OllamaClient:
         transport: httpx.BaseTransport | None = None,
         temperature: float = 0.0,
         seed: int | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
     ):
         self._model = model
         self._temperature = temperature
         self._seed = seed
+        # Ollama's default context is 4096 tokens and it silently truncates
+        # longer prompts (few-shot prompts are ~5k+), so eval callers set
+        # num_ctx explicitly; num_predict caps runaway generations.
+        self._num_ctx = num_ctx
+        self._num_predict = num_predict
         self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
 
     def complete(self, system: str, user: str) -> LLMResponse:
@@ -127,6 +134,10 @@ class OllamaClient:
         options = {"temperature": self._temperature}
         if self._seed is not None:
             options["seed"] = self._seed
+        if self._num_ctx is not None:
+            options["num_ctx"] = self._num_ctx
+        if self._num_predict is not None:
+            options["num_predict"] = self._num_predict
         try:
             response = self._http.post(
                 "/api/chat",
