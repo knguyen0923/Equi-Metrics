@@ -99,3 +99,57 @@ class ResilientClient:
                 continue
             self._breaker.record_success()
             return response
+
+
+class OllamaClient:
+    """Local Ollama via its HTTP chat API. think=False turns off the
+    reasoning preamble on thinking models (e.g. Qwen3.x) so responses are
+    just the answer; temperature 0 keeps eval runs as repeatable as the
+    model allows."""
+
+    def __init__(
+        self,
+        model: str,
+        base_url: str = "http://localhost:11434",
+        timeout: float = 60.0,
+        transport: httpx.BaseTransport | None = None,
+    ):
+        self._model = model
+        self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
+
+    def complete(self, system: str, user: str) -> LLMResponse:
+        started = time.perf_counter()
+        try:
+            response = self._http.post(
+                "/api/chat",
+                json={
+                    "model": self._model,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    "stream": False,
+                    "think": False,
+                    "options": {"temperature": 0},
+                },
+            )
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise TransientLLMError(f"Ollama unreachable or timed out: {exc}") from exc
+
+        if response.status_code >= 500:
+            raise TransientLLMError(f"Ollama server error {response.status_code}")
+        if response.status_code >= 400:
+            raise LLMError(f"Ollama rejected the request ({response.status_code}): {response.text[:200]}")
+
+        try:
+            data = response.json()
+            text = data["message"]["content"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LLMError("Unexpected Ollama response shape") from exc
+
+        return LLMResponse(
+            text=text,
+            input_tokens=int(data.get("prompt_eval_count", 0)),
+            output_tokens=int(data.get("eval_count", 0)),
+            latency_s=time.perf_counter() - started,
+        )
