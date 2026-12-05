@@ -153,3 +153,82 @@ class OllamaClient:
             output_tokens=int(data.get("eval_count", 0)),
             latency_s=time.perf_counter() - started,
         )
+
+
+_TRANSIENT_AWS_CODES = {
+    "ThrottlingException",
+    "ModelTimeoutException",
+    "ServiceUnavailableException",
+    "InternalServerException",
+}
+
+
+class BedrockClient:
+    """Amazon Bedrock via the model-agnostic Converse API. boto3 is imported
+    lazily so the app (and tests, which inject a stub) never need AWS
+    config. Retries are left to ResilientClient (max_attempts=0 here)."""
+
+    def __init__(self, model_id: str, region: str, timeout: float = 60.0, client=None):
+        self._model_id = model_id
+        if client is None:
+            import boto3
+            from botocore.config import Config
+
+            client = boto3.client(
+                "bedrock-runtime",
+                region_name=region,
+                config=Config(read_timeout=timeout, connect_timeout=10, retries={"max_attempts": 0}),
+            )
+        self._client = client
+
+    def complete(self, system: str, user: str) -> LLMResponse:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        started = time.perf_counter()
+        try:
+            response = self._client.converse(
+                modelId=self._model_id,
+                system=[{"text": system}],
+                messages=[{"role": "user", "content": [{"text": user}]}],
+                inferenceConfig={"maxTokens": 2048, "temperature": 0},
+            )
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code in _TRANSIENT_AWS_CODES:
+                raise TransientLLMError(f"Bedrock {code}") from exc
+            raise LLMError(f"Bedrock error {code}: {exc}") from exc
+        except BotoCoreError as exc:  # timeouts, connection failures
+            raise TransientLLMError(f"Bedrock transport error: {exc}") from exc
+
+        try:
+            text = "".join(block["text"] for block in response["output"]["message"]["content"] if "text" in block)
+            usage = response["usage"]
+        except (KeyError, TypeError) as exc:
+            raise LLMError("Unexpected Bedrock response shape") from exc
+
+        return LLMResponse(
+            text=text,
+            input_tokens=int(usage.get("inputTokens", 0)),
+            output_tokens=int(usage.get("outputTokens", 0)),
+            latency_s=time.perf_counter() - started,
+        )
+
+
+def build_client(settings) -> ResilientClient:
+    if settings.llm_backend == "ollama":
+        inner: LLMClient = OllamaClient(
+            model=settings.ollama_model,
+            base_url=settings.ollama_base_url,
+            timeout=settings.llm_timeout_seconds,
+        )
+    elif settings.llm_backend == "bedrock":
+        if not settings.bedrock_model_id:
+            raise ValueError("BEDROCK_MODEL_ID must be set when LLM_BACKEND=bedrock")
+        inner = BedrockClient(
+            model_id=settings.bedrock_model_id,
+            region=settings.bedrock_region,
+            timeout=settings.llm_timeout_seconds,
+        )
+    else:
+        raise ValueError(f"Unknown LLM_BACKEND: {settings.llm_backend!r}")
+    return ResilientClient(inner)
