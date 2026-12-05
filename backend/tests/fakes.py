@@ -14,6 +14,8 @@ reimplementation of MongoDB.
 
 from bson import ObjectId
 
+from app.llm.client import LLMResponse
+
 
 def _matches(doc: dict, filter: dict) -> bool:
     return all(doc.get(key) == value for key, value in filter.items())
@@ -91,3 +93,24 @@ class FakeCollection:
     def find(self, filter: dict | None = None):
         filter = filter or {}
         return FakeCursor([doc for doc in self.docs.values() if _matches(doc, filter)])
+
+
+class FakeLLMClient:
+    """Scripted stand-in for an LLMClient. Each call consumes the next
+    script item: a str (becomes an LLMResponse), an LLMResponse, or an
+    exception instance (raised). Records (system, user) for each call."""
+
+    def __init__(self, script):
+        self._script = list(script)
+        self.calls: list[tuple[str, str]] = []
+
+    def complete(self, system: str, user: str) -> LLMResponse:
+        self.calls.append((system, user))
+        if not self._script:
+            raise AssertionError("FakeLLMClient script exhausted")
+        item = self._script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        if isinstance(item, str):
+            return LLMResponse(text=item, input_tokens=0, output_tokens=0, latency_s=0.0)
+        return item

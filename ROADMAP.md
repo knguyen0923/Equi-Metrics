@@ -33,14 +33,16 @@
 
 ## Phase 0 — Foundations (one evening)
 
-- [ ] `backend/scripts/eval_ranker.py`: compute XGBRanker **Top-1 accuracy and NDCG@3** over the historical races in `app/ml/data/test_races.csv` (group by `race_key`, score with the registry's `_score_and_rank` path). Only count races with exactly one winner, as in the notebook. This is the baseline every later phase compares against.
-- [ ] Add a **favorite baseline**: pick the runner with the lowest `runner_sp_dec` and report its Top-1. Any LLM result has to be read against this.
-- [ ] `backend/app/llm/` package:
+- [x] `backend/scripts/eval_ranker.py`: compute XGBRanker **Top-1 accuracy and NDCG@3** over the historical races in `app/ml/data/test_races.csv` (group by `race_key`, score with the registry's `_score_and_rank` path). Only count races with exactly one winner, as in the notebook. This is the baseline every later phase compares against.
+- [x] Add a **favorite baseline**: pick the runner with the lowest `runner_sp_dec` and report its Top-1. Any LLM result has to be read against this.
+- [x] `backend/app/llm/` package:
   - `client.py`: an `LLMClient` protocol with `OllamaClient` and `BedrockClient` (or `AnthropicClient`) implementations, plus timeout, one retry, and a circuit breaker
   - `race_card.py`: serialize one race (from `race_key` or a custom field) into a compact text card with an explicit column allowlist and the leakage test above
-- [ ] Unit tests for the serializer and for client retry and timeout behavior, using the fake client.
+- [x] Unit tests for the serializer and for client retry and timeout behavior, using the fake client.
 
 **Done when:** baseline Top-1 / NDCG@3 for XGBRanker and the favorite are recorded in `TAKEAWAYS.md`.
+
+**Status (2026-12-05):** done on branch `phase-0-foundations`. Numbers are in `TAKEAWAYS.md`. Finding: `runner_rpr` / `runner_tsr` look like post-race ratings (leakage); they are forbidden on the race card. Phase 1 needs a decision on how to handle this before comparing against XGBRanker.
 
 ---
 
@@ -68,6 +70,8 @@ Tasks:
 
 ## Phase 2 — Race analyst agent with model-as-tool (one or two weekends)
 
+> **Note (Phase 0 finding):** `runner_rpr` / `runner_tsr` look post-race and are forbidden on the race card. Pick a different example field than `runner_rpr`.
+
 **Goal:** An agent that answers race questions by calling the real model and the data as tools, and returns structured output.
 
 **Posting lines covered:** tool use · chaining model calls and tools into multi-step agent workflows · retries, fallbacks and error handling · structured output.
@@ -87,6 +91,8 @@ Tasks:
 ---
 
 ## Phase 3 — Fact-checking validator (one weekend)
+
+> **Note (Phase 0 finding):** `runner_rpr` / `runner_tsr` look post-race and are forbidden on the race card. Pick a different example field than `runner_rpr`.
 
 **Goal:** Reject any preview claim that doesn't match the data. This mirrors the posting's "check AI output against real data and metadata before it is used."
 

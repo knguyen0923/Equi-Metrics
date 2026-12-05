@@ -21,3 +21,7 @@ numpy==2.5.1
 # (and so the whole app, since app.main imports it eagerly) with
 # "ImportError: sklearn needs to be installed in order to use this module".
 scikit-learn==1.9.0
+# Amazon Bedrock runtime client for the hosted-LLM backend (app/llm/client.py).
+# Imported lazily inside BedrockClient, so the app and tests start without
+# AWS credentials or config.
+boto3==1.44.19
