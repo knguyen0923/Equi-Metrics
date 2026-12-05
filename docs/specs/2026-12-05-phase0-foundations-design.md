@@ -27,6 +27,7 @@ Record baseline ranking accuracy for XGBRanker and for a favorite-pick baseline,
   - Favorite baseline: runner with the lowest `runner_sp_dec`. Rows with `runner_sp_dec <= 0` (the "no price" sentinel) are ineligible; ties go to the first row. Races with no priced runner are excluded from the favorite figure and the excluded count is reported.
   - Report Top-1 and NDCG@3 for both, race count, and excluded counts, as a printed table.
   - NDCG@3 uses binary relevance (winner = 1), so it measures where the winner lands in the top 3.
+- Also reports single-column rankings (highest RPR, TSR, official rating) and, with `--mask-ratings`, an approximate XGBRanker ablation that hides RPR/TSR. Added after a pre-implementation check showed RPR/TSR leak the result.
 - The numbers are copied into `TAKEAWAYS.md` by hand after the first run.
 
 ### 2. LLM client (`backend/app/llm/client.py`)
@@ -44,7 +45,7 @@ Record baseline ranking accuracy for XGBRanker and for a favorite-pick baseline,
 ### 3. Race-card serializer (`backend/app/llm/race_card.py`)
 
 - `ALLOWED_COLUMNS`: explicit allowlist of race-context and pre-race runner columns (course, class, going, surface, distance, runner age/sex/weight/draw/headgear, OR/RPR/TSR, SP, jockey, trainer, Elo fields, pedigree fields, rank features).
-- `FORBIDDEN_COLUMNS`: `runner_position`, `winner`, `runner_bsp`, plus any other post-race field found in the CSV during implementation. `runner_bsp` (Betfair starting price) is treated as forbidden because it is determined at the off.
+- `FORBIDDEN_COLUMNS`: `runner_position`, `winner`, `runner_bsp` (Betfair price at the off), and `runner_rpr`, `runner_tsr`, `rpr_rank`, `tsr_rank`, `rpr_missing`, `tsr_missing`. RPR/TSR are forbidden because, as single features, they beat the market favorite by 15-20 points, which indicates they are post-race ratings for the same race (see `TAKEAWAYS.md`). `IGNORED_COLUMNS` holds IDs, derived/redundant columns and unclear-provenance aggregates. Allowed, forbidden and ignored must partition every CSV column (tested).
 - `build_race_card(race_df, anonymize=False) -> RaceCard` returns the text plus a `horse_labels` mapping (anonymized label to real name), so Phase 1 can map LLM output back.
 - Works on any race DataFrame (historical by `race_key`, or custom-built field).
 - Rows are emitted in a stable, non-informative order (sorted by draw, then name) so row order cannot leak the result.
