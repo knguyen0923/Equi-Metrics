@@ -186,3 +186,56 @@ one-hot encoding's dropped reference categories, not necessarily a bug.
   reported numbers) as a recurring check, not a one-time investigation —
   so a future retrain or feature change gets the same scrutiny the
   original 64.8%-vs-71% gap got.
+
+## LLM roadmap — Phase 0 baselines (2026-12-05)
+
+Measured with `backend/scripts/eval_ranker.py` over `app/ml/data/test_races.csv`:
+1,770 races, of which **1,417 have exactly one winner** (dead heats and
+winnerless races dropped, as in the notebook). NDCG@3 uses binary relevance
+(the winner), so it measures where the winner lands in the top 3.
+
+| Ranking | Races | Top-1 | NDCG@3 |
+|---|---|---|---|
+| XGBRanker (live inference path) | 1,417 | **76.5%** | 0.868 |
+| Market favorite (lowest `runner_sp_dec`) | 1,413 | **38.9%** | 0.599 |
+| Highest `runner_rpr` | 1,292 | 58.0% | 0.717 |
+| Highest `runner_tsr` | 1,261 | 54.1% | 0.700 |
+| Highest `runner_or` (official rating) | 1,310 | 21.8% | 0.398 |
+| XGBRanker, RPR/TSR masked (approximate) | 1,417 | 31.8% | 0.509 |
+
+Races are excluded from a single-column row only when no runner has a valid
+value (`<= 0` is this data's missing sentinel): 4 for the favorite, 107–156
+for the rating columns.
+
+### The RPR/TSR problem
+
+Picking the single highest `runner_rpr` wins 58.0% of races and the highest
+`runner_tsr` 54.1%, while the betting-market favorite wins 38.9%. A rating
+that beats the market by 15–20 points as a lone feature is almost certainly
+the performance rating *earned in that same race* — a post-race value — not
+a pre-race rating. XGBRanker uses `runner_rpr`, `runner_tsr`, `rpr_rank`,
+`tsr_rank` and the `*_missing` flags as features.
+
+The masked run is the evidence that this matters: with RPR/TSR hidden
+(ratings to the -1 sentinel, missing flags to 1, rating ranks to the field
+average), Top-1 falls from 76.5% to 31.8% — **below the 38.9% favorite**. The
+mask is approximate (the model never saw an all-missing field), so read it as
+indicative, not as the model's true no-leak accuracy. This also means the
+64.8% (notebook) and ~71% (earlier 100-race check) figures above were very
+likely inflated by the same leak, and the 76.5% here is on the full set.
+
+Consequences for the roadmap:
+
+- RPR/TSR and their derivatives are **forbidden** on the LLM race card
+  (`app/llm/race_card.py`), along with `runner_position`, `winner` and
+  `runner_bsp`. A test requires every CSV column to be classified.
+- Phase 1's fair comparison needs a decision: compare the LLM against the
+  model as it is (leaky), against a retrained no-leak model, or both. The
+  honest headline is that any LLM without RPR/TSR should be read against the
+  38.9% favorite baseline, not against 76.5%.
+- Roadmap Phase 2/3 examples citing `runner_rpr` need a different example
+  field.
+- Custom races built in the app seed ratings from each horse's most recent
+  earlier appearance, so they are not leaking the same race's rating, but
+  the model was trained on same-race ratings, so its custom-race behavior is
+  worth a separate look.

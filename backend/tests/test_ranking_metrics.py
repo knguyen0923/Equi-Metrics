@@ -85,3 +85,24 @@ def test_evaluate_counts_and_means():
 def test_evaluate_with_no_races():
     out = evaluate([], lambda g: None)
     assert out == {"races": 0, "excluded": 0, "top1": 0.0, "ndcg3": 0.0}
+
+
+def test_mask_ratings_neutralizes_rating_columns_without_mutating_input():
+    from scripts.eval_ranker import mask_ratings
+
+    g = pd.DataFrame(
+        {
+            "runner_horse": ["A", "B", "C"],
+            "runner_rpr": [100.0, 90.0, -1.0],
+            "runner_tsr": [80.0, 70.0, -1.0],
+            "rpr_rank": [1.0, 2.0, 3.0],
+            "tsr_rank": [1.0, 2.0, 3.0],
+            "rpr_missing": [0, 0, 1],
+            "tsr_missing": [0, 0, 1],
+        }
+    )
+    masked = mask_ratings(g)
+    assert (masked["runner_rpr"] == -1.0).all() and (masked["runner_tsr"] == -1.0).all()
+    assert (masked["rpr_missing"] == 1).all() and (masked["tsr_missing"] == 1).all()
+    assert (masked["rpr_rank"] == 2.0).all() and (masked["tsr_rank"] == 2.0).all()  # (3+1)/2
+    assert g["runner_rpr"].tolist() == [100.0, 90.0, -1.0]  # input untouched
