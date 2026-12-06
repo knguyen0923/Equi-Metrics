@@ -26,7 +26,7 @@ from app.llm.client import CircuitOpenError, LLMError, TransientLLMError
 from app.llm.preview import Comparison, Pick, RacePreview, Reason  # noqa: F401  (re-exported)
 from app.llm.ranking import _extract_json_object
 from app.llm.tools import CITABLE_FIELDS, TOOL_SPECS, ToolError, execute
-from app.llm.validate import ValidationReport, build_facts, prune, validate_preview
+from app.llm.validate import ValidationReport, build_facts, prune_until_verified, validate_preview
 from app.ml import registry
 
 DEFAULT_QUESTION = "Preview this race: which horses does the model favor, and why?"
@@ -45,7 +45,8 @@ Rules:
 - Every reason cites one field name and that horse's value exactly as it appears in a tool result. Never invent values.
 - If a claim compares the horse with others (highest, lowest, best, top, more than, ranks 2nd...), set
   "comparison": {{"kind": "highest" | "lowest" | "rank", "scope": "field" | "picks", "rank": <int, only for kind "rank", 1 = highest>}}.
-  Otherwise leave "comparison": null and don't use comparison words.
+  To compare two picked horses (e.g. "why A above B"), pick both and use scope "picks".
+  Otherwise leave "comparison": null and don't use comparison words (higher, more than, ahead of...).
 - Every claim is checked against the data. Claims with wrong values or false or undeclared comparisons are removed.
 - Citable fields: {", ".join(sorted(CITABLE_FIELDS))}."""
 
@@ -59,6 +60,7 @@ class AgentResult:
     steps: int
     tool_calls: list[dict] = field(default_factory=list)
     repaired: bool = False
+    validation_retried: bool = False  # the repair was for failed claims (not a parse error)
     input_tokens: int = 0
     output_tokens: int = 0
     latency_s: float = 0.0
@@ -112,6 +114,7 @@ def run_agent(
     disabled: set[str] = set()
     called_predict = False
     repaired = False
+    validation_retried = False
     facts = build_facts(expected["context"], expected["ranking"])
     first_report: ValidationReport | None = None
     first_preview: RacePreview | None = None
@@ -128,6 +131,7 @@ def run_agent(
             steps=steps,
             tool_calls=log,
             repaired=repaired,
+            validation_retried=validation_retried,
             input_tokens=tokens[0],
             output_tokens=tokens[1],
             latency_s=time.perf_counter() - started,
@@ -140,10 +144,9 @@ def run_agent(
         """Out of retries: return the verified part of the latest validated
         answer, or fall back to the bare ranking."""
         if last_validated is not None:
-            pruned = prune(*last_validated, expected["ranking"])
+            pruned = prune_until_verified(*last_validated, facts)
             if pruned is not None:
-                _, report = validate_preview(pruned, facts)
-                return finish("partial", preview=pruned, final_report=report)
+                return finish("partial", preview=pruned[0], final_report=pruned[1])
             return finish("fallback", reason="no verified claims")
         return finish("fallback", reason=reason)
 
@@ -197,6 +200,7 @@ def run_agent(
             continue
 
         # A reply with no tool calls is the final answer.
+        validation_failed = False
         try:
             parsed = _parse_preview(response.text)
         except ValueError as exc:
@@ -212,11 +216,13 @@ def run_agent(
                     return finish("verified", preview=preview, final_report=report)
                 last_validated = (preview, report)
                 errors = report.errors
+                validation_failed = True
         if repaired:
             return give_up("invalid final answer after repair: " + "; ".join(errors))
         if steps >= max_steps:  # no step left to ask for a repair
             return give_up(f"invalid final answer at step limit ({max_steps}): " + "; ".join(errors))
         repaired = True
+        validation_retried = validation_failed
         messages.append({"role": "assistant", "content": response.text})
         messages.append(
             {

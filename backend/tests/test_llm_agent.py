@@ -383,3 +383,32 @@ def test_a_true_declared_comparison_is_verified():
 
 def test_the_system_prompt_documents_comparisons():
     assert '"comparison"' in SYSTEM_PROMPT and '"kind"' in SYSTEM_PROMPT and "removed" in SYSTEM_PROMPT
+
+
+def test_pruning_repeats_until_the_returned_claims_all_verify():
+    def picks_rank_claims(data, ranking):
+        # Pick 1 has only a wrong value (dropped); pick 2 claims "2nd among the picks",
+        # which stops being true once pick 1 is dropped.
+        data["picks"][0]["reasons"] = [{"claim": "Elo.", "field": "horse_elo_before", "value": 99999}]
+        data["picks"][1]["reasons"] = [
+            {
+                "claim": "Second in win probability among the picks.",
+                "field": "win_probability",
+                "value": ranking[1]["win_probability"],
+                "comparison": {"kind": "rank", "scope": "picks", "rank": 2},
+            },
+            {"claim": "Its win probability.", "field": "win_probability", "value": ranking[1]["win_probability"]},
+        ]
+        data["picks"] = data["picks"][:2]
+
+    result, _ = run([predict_call(), answer_with(picks_rank_claims), answer_with(picks_rank_claims)])
+    assert result.status == "partial"
+    assert result.final_report.ok and result.final_report.unsupported_claims == 0
+    assert [r.claim for p in result.preview.picks for r in p.reasons] == ["Its win probability."]
+
+
+def test_validation_retried_is_set_only_for_validation_failures():
+    result, _ = run([predict_call(), "not json", answer_with(wrong_elo)])
+    assert result.repaired is True and result.validation_retried is False and result.status == "partial"
+    result, _ = run([predict_call(), answer_with(wrong_elo), answer_from_last_tool_result])
+    assert result.validation_retried is True

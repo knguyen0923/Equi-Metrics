@@ -27,6 +27,8 @@ def test_classify_error():
     assert classify_error("A is not the highest pedigree_score in the field (1 vs 2)") == "false_comparison"
     assert classify_error("A is rank 2 for x in the field, not 1") == "false_comparison"
     assert classify_error("A: claim 'Best' makes a comparison; declare it") == "undeclared_comparison"
+    assert classify_error("A: claim 'has model_rank 1' makes a comparison; declare it") == "undeclared_comparison"
+    assert classify_error("A is not the highest model_rank in the field (1 vs 3)") == "false_comparison"
     assert classify_error("something new") == "other"
 
 
@@ -79,12 +81,13 @@ def test_run_all_records_before_and_after_and_resumes(tmp_path):
     assert again.chat_calls == [] and done_ids(out) == {f0, f1}
 
 
-def row(status="verified", first_ok=True, repaired=False, before=(3, 0), after=(3, 0), rejections=None, kind="preview",
+def row(status="verified", first_ok=True, repaired=False, retried=None, before=(3, 0), after=(3, 0), rejections=None, kind="preview",
         comparisons=1, tools=("predict_field",), latency=10.0, steps=2):
     return {
         "status": status,
         "first_ok": first_ok,
         "repaired": repaired,
+        "validation_retried": repaired if retried is None else retried,
         "before_claims": before[0],
         "before_unsupported": before[1],
         "after_claims": after[0],
@@ -107,15 +110,16 @@ def test_summarize():
         row(status="partial", first_ok=False, repaired=True, before=(3, 1), after=(2, 0),
             rejections={"false_comparison": 1}, latency=30, steps=3),
         row(status="fallback", first_ok=None, before=(0, 0), after=(0, 0), comparisons=0, latency=40, steps=8),
+        row(status="partial", first_ok=False, repaired=True, retried=False, before=(2, 1), after=(1, 0), latency=50),
     ]
     s = summarize(rows)
-    assert s["fields"] == 4
-    assert (s["claims_generated"], s["claims_rejected"], s["claims_shown"]) == (10, 3, 9)
-    assert s["unsupported_before"] == 0.3 and s["unsupported_after"] == 0.0
-    assert s["status_rates"] == {"verified": 0.5, "partial": 0.25, "fallback": 0.25}
-    assert s["retry_success_rate"] == 0.5
+    assert s["fields"] == 5
+    assert (s["claims_generated"], s["claims_rejected"], s["claims_shown"]) == (12, 4, 10)
+    assert s["unsupported_before"] == 4 / 12 and s["unsupported_after"] == 0.0
+    assert s["status_rates"] == {"verified": 0.4, "partial": 0.4, "fallback": 0.2}
+    assert s["retry_success_rate"] == 0.5  # the parse-repair-only row is not a validation retry
     assert s["rejections"] == {"wrong_value": 2, "false_comparison": 1}
-    assert s["comparisons_declared"] == 3
-    assert s["tool_counts"] == {"predict_field": 4, "horse_profile": 1}
+    assert s["comparisons_declared"] == 4
+    assert s["tool_counts"] == {"predict_field": 5, "horse_profile": 1}
     assert s["by_question"]["profile"] == {"fields": 1, "verified_rate": 1.0, "unsupported_before": 0.5}
-    assert (s["latency_p50"], s["latency_p95"], s["mean_steps"]) == (20, 40, 4.25)
+    assert (s["latency_p50"], s["latency_p95"], s["mean_steps"]) == (30, 50, 3.8)

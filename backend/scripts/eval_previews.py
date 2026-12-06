@@ -38,17 +38,20 @@ def question_for(index: int, ranking: list[dict]) -> tuple[str, str]:
 
 
 _ERROR_KINDS = [
-    ("not in this field", "invented_horse"),
-    ("picked twice", "duplicate_pick"),
-    ("model_rank", "wrong_rank"),
-    ("post-race", "forbidden_field"),
-    ("not a citable field", "unknown_field"),
-    ("makes a comparison", "undeclared_comparison"),
+    # Messages quoting the claim come first, so words inside the quote can't mislabel them.
+    ("makes a comparison;", "undeclared_comparison"),
+    ("but the comparison", "comparison_wording"),
     ("not the highest", "false_comparison"),
     ("not the lowest", "false_comparison"),
     (" is rank ", "false_comparison"),
+    ("already a ranking", "bad_comparison"),
     ("not numeric", "bad_comparison"),
     ("value to compare", "bad_comparison"),
+    ("not in this field", "invented_horse"),
+    ("picked twice", "duplicate_pick"),
+    ("has model_rank", "wrong_rank"),
+    ("post-race", "forbidden_field"),
+    ("not a citable field", "unknown_field"),
     ("in the data, not", "wrong_value"),
     ("data for", "wrong_value"),
 ]
@@ -77,6 +80,7 @@ def _row(index: int, field_id: str, kind: str, question: str, result) -> dict:
         "fallback_reason": result.fallback_reason,
         "steps": result.steps,
         "repaired": result.repaired,
+        "validation_retried": result.validation_retried,
         "first_ok": None if first is None else first.ok,
         "before_claims": first.total_claims if first else 0,
         "before_unsupported": first.unsupported_claims if first else 0,
@@ -125,7 +129,7 @@ def summarize(rows: list[dict]) -> dict:
     generated = sum(r["before_claims"] for r in rows)
     rejected = sum(r["before_unsupported"] for r in rows)
     shown = sum(r["after_claims"] for r in rows)
-    retried = [r for r in rows if r["repaired"] and r["first_ok"] is False]
+    retried = [r for r in rows if r.get("validation_retried")]
     rejections: Counter = Counter()
     tools: Counter = Counter()
     by_kind: dict[str, list[dict]] = defaultdict(list)

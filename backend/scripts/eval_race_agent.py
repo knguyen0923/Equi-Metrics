@@ -145,13 +145,13 @@ def summarize(rows: list[dict]) -> dict:
     n = len(rows)
     calls = sum(r["tool_calls"] for r in rows)
     checked = sum(r["values_checked"] for r in rows)
-    ok = [r for r in rows if r["status"] == "verified"]
+    ok = [r for r in rows if r["status"] in ("ok", "verified")]  # Phase 2 rows saved "ok"
     latencies = [r["latency_s"] for r in rows]
     return {
         "fields": n,
         "valid_rate": len(ok) / n,
         "repair_rate": sum(1 for r in rows if r["repaired"]) / n,
-        "fallback_reasons": dict(Counter(_reason_kind(r["fallback_reason"] or r["status"]) for r in rows if r["status"] != "verified")),
+        "fallback_reasons": dict(Counter(_reason_kind(r["fallback_reason"] or r["status"]) for r in rows if r["status"] not in ("ok", "verified"))),
         "tool_error_rate": sum(r["tool_errors"] for r in rows) / calls if calls else 0.0,
         "mean_steps": statistics.mean(r["steps"] for r in rows),
         "latency_p50": _nearest_rank(latencies, 0.5),

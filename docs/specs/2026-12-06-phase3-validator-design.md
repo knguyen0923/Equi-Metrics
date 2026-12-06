@@ -79,3 +79,15 @@ Routes and UI (Phase 4), checking the free-text `summary` of a fully verified pr
 ## Done when
 
 The before and after unsupported-claim rates (plus the hand audit) are in `TAKEAWAYS.md`, and the planted-error tests run in CI.
+
+## Changes after review (2026-12-06)
+
+An independent review before the live run found false accepts and rejects. All fixed test-first:
+
+- **Value tolerance follows the cited precision** (1535 and 1535.3 match 1535.307; 0.8 or "100%" does not match 0.0). The old 0.01 absolute tolerance accepted any percent-scaled rate when the true rate was 0. Bools never match numbers.
+- **Comparisons work on jockey/trainer fields**, and pass if they hold in one consistent stats variant (all unfiltered, or all filtered by the race's surface, etc.).
+- **Claim wording must agree with the declared comparison**: kind (says "lowest" but declares highest), scope (says "the field" but declares picks), and ordinal (says "second" but declares rank 3).
+- **Comparison wording is broader**: bare comparatives (higher, stronger...), "than", "ahead of", "tops", "outranks". Ordinary phrases ("most recent", "rather than") and horse/jockey/trainer names are ignored. On `model_rank`, only "top pick"-style phrases are allowed, and only for the model's rank-1 horse. Declaring a comparison on `model_rank` is rejected.
+- **Picks scope** uses only valid, distinct picks.
+- **Pruning repeats until every returned claim verifies**, since dropping a pick can change a picks-scope comparison.
+- **`retry_success_rate`** counts only runs whose repair was for failed claims (`validation_retried`), not parse repairs.

@@ -172,9 +172,12 @@ def test_ties_share_the_better_rank_and_missing_values_are_excluded():
 
 def test_picks_scope_compares_only_against_the_picked_horses():
     f = toy_facts()
-    _, beta, gamma, _ = f.ranking
-    _, report = check(f, pick_for(beta), pick_for(gamma, elo(gamma, "lowest", scope="picks")))
+    _, beta, gamma, delta = f.ranking
+    # Gamma is the highest among picks Gamma + Delta (Delta has no value) but not in the field.
+    _, report = check(f, pick_for(gamma, elo(gamma, "highest", scope="picks")), pick_for(delta))
     assert report.ok, report.errors
+    _, report = check(f, pick_for(gamma, elo(gamma, "highest", scope="field")), pick_for(delta))
+    assert_caught(report, "not the highest horse_elo_before in the field")
     _, report = check(f, pick_for(beta), pick_for(gamma, elo(gamma, "highest", scope="picks")))
     assert_caught(report, "not the highest horse_elo_before in the picks")
 
@@ -243,3 +246,112 @@ def test_prune_returns_none_when_nothing_is_verified():
     preview = RacePreview(picks=[pick_for(f.ranking[0], reason("win_probability", 99))], summary="s")
     fixed, report = validate_preview(preview, f)
     assert prune(fixed, report, f.ranking) is None
+
+
+# --- review fixes ------------------------------------------------------------------
+
+from app.llm.validate import _value_matches  # noqa: E402
+
+
+def test_numeric_tolerance_follows_the_cited_precision():
+    assert not _value_matches("dam_win_rate", 1.0, 0.0)  # "100%" for a horse whose dam never won
+    assert not _value_matches("dam_win_rate", 0.8, 0.0)
+    assert not _value_matches("sire_win_rate", 0.11, 0.10)
+    assert _value_matches("sire_win_rate", 17.4, 0.1736)  # percent, rounded
+    assert _value_matches("sire_win_rate", 0.174, 0.1736)
+    assert _value_matches("horse_elo_before", 1535, 1535.307)
+    assert _value_matches("horse_elo_before", "1535.3", 1535.307)
+    assert not _value_matches("horse_elo_before", 1540, 1535.307)
+    assert not _value_matches("model_rank", True, 1)  # bools are not numbers
+
+
+def people_facts():
+    f = toy_facts()
+    for row, person in zip(f.ranking, ["J1", "J2", "J3", "J4"]):
+        row["runner_jockey"] = person
+    rate = {"J1": 0.20, "J2": 0.10, "J3": 0.05, "J4": 0.15}
+    for name, value in rate.items():
+        on_surface = {"jockey_rides": 10, "jockey_wins": 1, "jockey_win_rate": 0.30 if name == "J3" else value}
+        f._people[name] = [{"jockey_rides": 50, "jockey_wins": 5, "jockey_win_rate": value}, on_surface, None, None]
+    return f
+
+
+def test_comparisons_work_on_jockey_and_trainer_fields():
+    f = people_facts()
+    alpha, beta, gamma, _ = f.ranking
+    rate = lambda row, value, **kw: reason("jockey_win_rate", value, comparison=Comparison(**kw))  # noqa: E731
+    _, report = check(f, pick_for(alpha, rate(alpha, 0.20, kind="highest")))
+    assert report.ok, report.errors
+    # J3 is highest only in the surface-filtered stats, which is a consistent variant.
+    _, report = check(f, pick_for(gamma, rate(gamma, 0.30, kind="highest")))
+    assert report.ok, report.errors
+    _, report = check(f, pick_for(beta, rate(beta, 0.10, kind="highest")))
+    assert_caught(report, "not the highest jockey_win_rate")
+
+
+def test_claim_text_must_agree_with_the_declared_comparison():
+    f = toy_facts()
+    alpha, beta, gamma, delta = f.ranking
+    lowest_said_highest = reason("horse_elo_before", 1500, claim="Lowest Elo here.", comparison=Comparison(kind="highest"))
+    _, report = check(f, pick_for(gamma, lowest_said_highest))
+    assert_caught(report, "says lowest")
+    field_said_picks = reason(
+        "horse_elo_before", 1500, claim="Highest Elo in the field.", comparison=Comparison(kind="highest", scope="picks")
+    )
+    _, report = check(f, pick_for(gamma, field_said_picks), pick_for(delta))
+    assert_caught(report, "whole field")
+    wrong_ordinal = reason("horse_elo_before", 1500, claim="Second-best Elo.", comparison=Comparison(kind="rank", rank=3))
+    _, report = check(f, pick_for(gamma, wrong_ordinal))
+    assert_caught(report, "rank 2")
+
+
+def test_comparison_wording_is_caught_in_more_forms():
+    f = toy_facts()
+    alpha = f.ranking[0]
+    for claim in [
+        "Alpha has a higher horse_elo_before than Beta.",
+        "Higher Elo.",
+        "Ahead of Beta on Elo.",
+        "Tops the field on Elo.",
+        "Outranks Gamma on Elo.",
+    ]:
+        _, report = check(f, pick_for(alpha, reason("horse_elo_before", 1600, claim=claim)))
+        assert_caught(report, "makes a comparison")
+
+
+def test_ordinary_wording_and_names_are_not_comparisons():
+    f = toy_facts()
+    f.ranking[0]["horse"] = "Top Star (IRE)"
+    f.ranking[0]["runner_trainer"] = "Jim & Suzi Best"
+    star = f.ranking[0]
+    for claim in [
+        "Elo after its most recent race.",
+        "Rated on Elo rather than official rating.",
+        "Top Star is trained by Jim & Suzi Best.",
+        "The model's top pick has a 1600 Elo.",
+    ]:
+        _, report = check(f, pick_for(star, reason("horse_elo_before", 1600, claim=claim)))
+        assert report.ok, (claim, report.errors)
+
+
+def test_model_rank_claims_may_only_use_ranking_words():
+    f = toy_facts()
+    alpha, gamma = f.ranking[0], f.ranking[2]
+    _, report = check(f, pick_for(alpha, reason("model_rank", 1, claim="The model's top pick.")))
+    assert report.ok, report.errors
+    sneaky = reason("model_rank", 3, claim="Ranked third, but with the highest Elo in the field.")
+    _, report = check(f, pick_for(gamma, sneaky))
+    assert_caught(report, "makes a comparison")
+    _, report = check(f, pick_for(gamma, reason("model_rank", 3, claim="The top pick.")))
+    assert_caught(report, "makes a comparison")  # "top pick" for a rank-3 horse
+    declared = reason("model_rank", 1, claim="First.", comparison=Comparison(kind="highest"))
+    _, report = check(f, pick_for(alpha, declared))
+    assert_caught(report, "already a ranking")
+
+
+def test_picks_scope_ignores_duplicate_and_invalid_picks():
+    f = toy_facts()
+    alpha, beta, gamma, _ = f.ranking
+    second = elo(gamma, "rank", scope="picks", rank=2)
+    _, report = check(f, pick_for(beta), pick_for(beta), pick_for(gamma, second))
+    assert all(c.ok for c in report.checks if c.horse == "Gamma"), report.errors
