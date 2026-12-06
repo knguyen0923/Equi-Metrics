@@ -57,7 +57,8 @@ async function request(path, { method = "GET", body, auth = false } = {}) {
     let detail = "Something went wrong. Please try again.";
     try {
       const data = await response.json();
-      detail = data.detail || detail;
+      // slowapi's 429s use `error` instead of FastAPI's `detail`.
+      detail = data.detail || data.error || detail;
     } catch {
       // response had no JSON body
     }

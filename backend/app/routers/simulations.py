@@ -1,5 +1,6 @@
 # All /simulations/* endpoints: running a custom-race simulation, fetching a
 # logged-in user's history, and the static model-evaluation stats table.
+import asyncio
 import logging
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -15,7 +16,7 @@ from app.db import get_simulations_collection
 from app.llm.agent import run_agent
 from app.llm.client import build_client
 from app.llm.evidence import evidence
-from app.llm.validate import ranking_summary
+from app.llm.validate import build_facts, data_for, ranking_summary
 from app.ml import registry
 from app.models.simulation import (
     CustomRaceRequest,
@@ -212,11 +213,27 @@ def _require_llm_enabled() -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
+_BUSY_MESSAGE = "Race previews are busy right now. Please try again in a minute."
+_PREVIEW_SLOTS = asyncio.Semaphore(settings.llm_max_concurrent_previews)
+
+
 @lru_cache(maxsize=1)
+def _cached_client():
+    return build_client(settings)
+
+
 def get_llm_client():
     """One client per process, built from settings (LLM_BACKEND etc.). Tests
-    override this dependency with a scripted fake."""
-    return build_client(settings)
+    override this dependency with a scripted fake. A misconfiguration is a
+    server problem (503), not the caller's (main.py maps ValueError to 400)."""
+    try:
+        return _cached_client()
+    except ValueError:
+        logger.exception("Race preview LLM client is misconfigured")
+        raise HTTPException(status_code=503, detail="Race previews aren't configured correctly.") from None
+
+
+get_llm_client.cache_clear = _cached_client.cache_clear
 
 
 @router.get("/preview/available", response_model=PreviewAvailability)
@@ -241,9 +258,19 @@ async def generate_preview(
         "surface": payload.surface,
         "distance_category": payload.distance_category,
     }
-    # The LLM client is sync, so the agent runs in a worker thread. An
+    # The LLM client is sync, so the agent runs in a worker thread, at most
+    # llm_max_concurrent_previews at a time and within a time budget. An
     # invalid field raises ValueError -> 400 via main.py's handler.
-    result = await run_in_threadpool(run_agent, llm_client, context, payload.profile_ids)
+    if _PREVIEW_SLOTS.locked():
+        raise HTTPException(status_code=503, detail=_BUSY_MESSAGE)
+    async with _PREVIEW_SLOTS:
+        result = await run_in_threadpool(
+            run_agent,
+            llm_client,
+            context,
+            payload.profile_ids,
+            time_budget_s=settings.llm_preview_time_budget_seconds,
+        )
 
     cost = (
         result.input_tokens * settings.llm_price_input_per_mtok
@@ -263,12 +290,17 @@ async def generate_preview(
     summary = ranking_summary(result.model_ranking)
     if result.preview is None:
         return RacePreviewResponse(status="unavailable", picks=[], summary=summary, message=_UNAVAILABLE_MESSAGE)
+    # Evidence labels show the verified data value (not the LLM's copy of
+    # it) and, for jockey/trainer stats, which filter it came from.
+    facts = build_facts(context, result.model_ranking)
+    rows = {row["horse"]: row for row in result.model_ranking}
+
+    def to_reason(pick, r):
+        value, qualifier = data_for(facts, rows[pick.horse], r.field, r.value)
+        return PreviewReason(claim=r.claim, field=r.field, evidence=evidence(r, value, qualifier))
+
     picks = [
-        PreviewPick(
-            horse=pick.horse,
-            modelRank=pick.model_rank,
-            reasons=[PreviewReason(claim=r.claim, field=r.field, evidence=evidence(r)) for r in pick.reasons],
-        )
+        PreviewPick(horse=pick.horse, modelRank=pick.model_rank, reasons=[to_reason(pick, r) for r in pick.reasons])
         for pick in result.preview.picks
     ]
     return RacePreviewResponse(status=result.status, picks=picks, summary=summary)

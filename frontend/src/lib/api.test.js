@@ -91,6 +91,11 @@ describe("request()", () => {
     await expect(api.runCustomSimulation({})).rejects.toThrow("Select at least 3 horses");
   });
 
+  it("on a 429 from the rate limiter: throws its `error` message (slowapi has no `detail`)", async () => {
+    mockFetchOnce({ ok: false, status: 429, body: { error: "Rate limit exceeded: 5 per 1 minute" } });
+    await expect(api.generatePreview({})).rejects.toThrow("Rate limit exceeded: 5 per 1 minute");
+  });
+
   it("on an error response with no JSON body: throws a generic fallback message", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,

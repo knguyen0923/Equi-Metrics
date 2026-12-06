@@ -132,13 +132,13 @@ describe("RacePreview", () => {
   });
 
   it("shows API errors", async () => {
-    api.generatePreview.mockRejectedValue(new Error("Rate limit exceeded"));
+    api.generatePreview.mockRejectedValue(new Error("Rate limit exceeded: 5 per 1 minute"));
     const user = userEvent.setup();
     renderPanel();
 
     await user.click(await screen.findByRole("button", { name: /generate race preview/i }));
 
-    expect(await screen.findByText("Rate limit exceeded")).toBeInTheDocument();
+    expect(await screen.findByText("Rate limit exceeded: 5 per 1 minute")).toBeInTheDocument();
   });
 
   it("clears the preview when a new simulation runs", async () => {

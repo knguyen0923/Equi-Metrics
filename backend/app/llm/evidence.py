@@ -71,9 +71,18 @@ def _comparison(c: Comparison) -> str:
     return f"{c.kind} {where}"
 
 
-def evidence(reason: Reason) -> str:
+_CITED = object()
+
+
+def evidence(reason: Reason, data_value=_CITED, qualifier: str | None = None) -> str:
+    """`data_value` should be the verified value from the data (see
+    validate.data_for); the cited value is only a fallback, since the LLM may
+    cite a rate as a percentage or a number as a string."""
     label = FIELD_LABELS.get(reason.field, reason.field)
-    text = f"{label} {_format_value(reason.field, reason.value)}"
+    value = reason.value if data_value is _CITED else data_value
+    text = f"{label} {_format_value(reason.field, value)}"
+    if qualifier:
+        text += f" ({qualifier})"
     if reason.comparison is not None:
         text += f" · {_comparison(reason.comparison)}"
     return text

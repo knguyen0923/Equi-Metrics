@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     # ever switched on.
     llm_price_input_per_mtok: float = 0.0
     llm_price_output_per_mtok: float = 0.0
+    # Race previews run a sync agent in FastAPI's shared worker threads, so
+    # they're bounded in time and in how many run at once (a slow local model
+    # must not tie up the threads every other request needs).
+    llm_preview_time_budget_seconds: float = 180.0
+    llm_max_concurrent_previews: int = 2
 
     @field_validator("jwt_secret")
     @classmethod
