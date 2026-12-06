@@ -412,3 +412,11 @@ def test_validation_retried_is_set_only_for_validation_failures():
     assert result.repaired is True and result.validation_retried is False and result.status == "partial"
     result, _ = run([predict_call(), answer_with(wrong_elo), answer_from_last_tool_result])
     assert result.validation_retried is True
+
+
+def test_a_preview_stops_at_its_time_budget():
+    ticks = iter(range(0, 1000, 100))  # every clock read advances 100 s
+    lookup = ToolCall("h", "horse_profile", {"name": registry.search_horses(limit=1)[0]["horse"]})
+    result, fake = run([lookup, lookup, lookup, lookup], time_budget_s=250, clock=lambda: next(ticks))
+    assert result.status == "fallback" and "time limit" in result.fallback_reason
+    assert len(fake.chat_calls) < 4
