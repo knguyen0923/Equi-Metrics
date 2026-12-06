@@ -2,3 +2,7 @@
 
 # Test-only dependencies — not needed to run the app itself, only to test it.
 pytest>=8.3
+
+# Phase 5 text-to-SQL (offline scripts and their tests only; the app doesn't use them).
+duckdb==2.0.1
+sqlglot==30.38.0
