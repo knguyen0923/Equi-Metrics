@@ -108,6 +108,9 @@ export const api = {
     return request(`/simulations/horses?${params.toString()}`);
   },
   runCustomSimulation: (payload) => request("/simulations/custom-run", { method: "POST", auth: true, body: payload }),
+  // Race preview (paid tier; off unless the backend sets LLM_ENABLED).
+  previewAvailable: () => request("/simulations/preview/available"),
+  generatePreview: (payload) => request("/simulations/preview", { method: "POST", auth: true, body: payload }),
   // Both return a Stripe-hosted URL to redirect the browser to — see
   // backend/app/routers/billing.py. No price_id needed while there's only
   // one paid tier; the backend falls back to its configured default.

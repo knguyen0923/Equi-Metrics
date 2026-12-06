@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Navbar from "../components/Navbar";
 import CustomRaceSetup from "../components/CustomRaceSetup";
+import RacePreview from "../components/RacePreview";
 import Results from "./Results";
 import AdvancedStats from "./AdvancedStats";
 import { useAuth } from "../context/useAuth";
@@ -45,6 +46,9 @@ export default function SimulationSetup() {
 
   // --- State for the Results & Stats ---
   const [simulationResults, setSimulationResults] = useState(null);
+  // The request behind the results on screen, so a race preview explains
+  // exactly that field (set only when a run succeeds).
+  const [lastRequest, setLastRequest] = useState(null);
   const [simulationStats, setSimulationStats] = useState(null);
   const [isSimulating, setIsSimulating] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
@@ -128,7 +132,7 @@ export default function SimulationSetup() {
   const contextComplete = Object.values(context).every(Boolean);
   const canRunCustom = contextComplete && selectedHorses.length >= MIN_FIELD_SIZE;
 
-  async function runWithWakeupNotice(fn) {
+  async function runWithWakeupNotice(fn, requestPayload) {
     setIsSimulating(true);
     setError("");
     setStatusMessage("Running simulation...");
@@ -144,6 +148,7 @@ export default function SimulationSetup() {
     try {
       const response = await fn();
       setSimulationResults(response.results);
+      setLastRequest(requestPayload);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -154,12 +159,11 @@ export default function SimulationSetup() {
   }
 
   function handleRunCustomSimulation() {
-    runWithWakeupNotice(() =>
-      api.runCustomSimulation({
-        ...context,
-        profile_ids: selectedHorses.map((h) => h.profileId),
-      })
-    );
+    const payload = {
+      ...context,
+      profile_ids: selectedHorses.map((h) => h.profileId),
+    };
+    runWithWakeupNotice(() => api.runCustomSimulation(payload), payload);
   }
 
   return (
@@ -216,6 +220,7 @@ export default function SimulationSetup() {
 
         {/* Every result is real model output now (see backend/app/ml/registry.py) */}
         <Results data={simulationResults} />
+        <RacePreview request={lastRequest} user={user} />
         <AdvancedStats metrics={simulationStats} selectedModel={ACTIVE_MODEL} />
       </main>
     </>
