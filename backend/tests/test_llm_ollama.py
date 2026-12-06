@@ -105,3 +105,79 @@ def test_num_ctx_and_num_predict_reach_the_request_only_when_set():
     assert seen["body"]["options"] == {"temperature": 0.0, "num_ctx": 16384, "num_predict": 512}
     make(handler).complete("S", "U")
     assert "num_ctx" not in seen["body"]["options"] and "num_predict" not in seen["body"]["options"]
+
+
+# --- tool-calling chat ---------------------------------------------------
+
+from app.llm.client import ToolCall, ToolSpec  # noqa: E402
+
+SPEC = ToolSpec(name="lookup", description="Look it up", parameters={"type": "object", "properties": {}})
+
+
+def test_chat_sends_tools_and_serializes_tool_history():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "done"}, "prompt_eval_count": 7, "eval_count": 1})
+
+    messages = [
+        {"role": "user", "content": "U"},
+        {"role": "assistant", "content": "", "tool_calls": [ToolCall(id="call_0", name="lookup", arguments={"q": 1})]},
+        {"role": "tool", "tool_call_id": "call_0", "name": "lookup", "content": '{"ok": true}'},
+    ]
+    resp = make(handler).chat("S", messages, [SPEC])
+    assert (resp.text, resp.tool_calls, resp.input_tokens) == ("done", (), 7)
+    body = seen["body"]
+    assert body["think"] is False and body["stream"] is False
+    assert body["tools"] == [
+        {"type": "function", "function": {"name": "lookup", "description": "Look it up", "parameters": SPEC.parameters}}
+    ]
+    assert body["messages"] == [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "U"},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "lookup", "arguments": {"q": 1}}}]},
+        {"role": "tool", "content": '{"ok": true}', "tool_name": "lookup"},
+    ]
+
+
+def test_chat_without_tools_omits_the_tools_key():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "x"}})
+
+    make(handler).chat("S", [{"role": "user", "content": "U"}], [])
+    assert "tools" not in seen["body"]
+
+
+def test_chat_parses_tool_calls_with_dict_string_and_bad_arguments():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": "a", "arguments": {"x": 1}}},
+                        {"id": "given", "function": {"name": "b", "arguments": '{"y": 2}'}},
+                        {"function": {"name": "c", "arguments": "{not json"}},
+                    ],
+                }
+            },
+        )
+
+    resp = make(handler).chat("S", [{"role": "user", "content": "U"}], [SPEC])
+    assert resp.tool_calls == (
+        ToolCall(id="call_0", name="a", arguments={"x": 1}),
+        ToolCall(id="given", name="b", arguments={"y": 2}),
+        ToolCall(id="call_2", name="c", arguments={"_unparsed": "{not json"}),
+    )
+
+
+def test_chat_maps_server_errors_like_complete():
+    with pytest.raises(TransientLLMError):
+        make(lambda r: httpx.Response(503)).chat("S", [{"role": "user", "content": "U"}], [])
+    with pytest.raises(LLMError):
+        make(lambda r: httpx.Response(400, text="bad")).chat("S", [{"role": "user", "content": "U"}], [])

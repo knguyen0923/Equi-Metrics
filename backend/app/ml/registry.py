@@ -295,6 +295,12 @@ def get_race_context_options() -> dict:
     return _RACE_CONTEXT_OPTIONS
 
 
+def races_frame() -> pd.DataFrame:
+    """The shipped held-out race data (test_races.csv), indexed by profile id.
+    Shared, not copied: callers must treat it as read-only."""
+    return _RACES_DF
+
+
 def search_horses(
     search: str = "", limit: int = 20, race_class: str | None = None, random_order: bool = False
 ) -> list[dict]:

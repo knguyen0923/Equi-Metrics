@@ -297,3 +297,61 @@ What the numbers show:
   that a small LLM ranking from the card alone carries no signal here. It
   does not show that no LLM could. That supports Phase 2's plan of having
   the LLM call the real model as a tool instead of ranking by itself.
+
+## LLM roadmap — Phase 2: race analyst agent with model-as-tool (2026-12-06)
+
+What it is: `app/llm/agent.py` runs a hand-rolled tool-calling loop (native
+Ollama `tools` / Bedrock Converse `toolConfig`) over four validated tools in
+`app/llm/tools.py`: `predict_field` (the real XGBRanker), `get_race_card`,
+`horse_profile` and `jockey_trainer_stats`. It returns a `RacePreview` whose
+picks must carry the model's own `model_rank` and whose reasons each cite one
+data field. Tool errors go back to the LLM once; a tool failing again is
+disabled; a bad final answer gets one repair; anything else falls back to the
+bare model ranking with no LLM text. RPR/TSR stay banned from tools and
+citations (see Phase 0). 55 new tests, all with a scripted fake LLM, including
+valid previews for 25 random builder fields of 3 to 40 horses.
+
+Live eval: 30 seeded custom fields (5–12 random horses, random context),
+local `qwen3.5:9b`, one run each. Reproduce with
+`python -m scripts.eval_race_agent run` then `report`.
+
+| Metric | Result |
+|---|---|
+| Valid `RacePreview` | 30/30 (100%) |
+| Needed a repair / fell back | 0 / 0 |
+| Tool-call errors | 0 of 30 calls |
+| Steps per run | 2 every time (`predict_field`, then the answer) |
+| Picks = the model's top 3, in order | 30/30 |
+| Cited values matching tool data | 179/180 (99.4%) |
+| "Highest / best" claims that are true (rough heuristic) | 13/28 |
+| Latency p50 / p95 | 40.3 s / 45.0 s |
+| Tokens per run (in / out) | ~4,800 / ~490 |
+
+What the numbers show:
+
+- **The structure is solved.** Schema, model ranks and field names were right
+  every time, so the checks in `check_preview` never had to trigger a repair
+  on this model. The retry, repair and fallback paths are exercised by tests,
+  not by this run.
+- **The agent doesn't really explore.** It never called anything but
+  `predict_field`, so jockey/trainer stats and profiles went unused, and half
+  of all reasons (89/180) just restate the model's `win_probability`, which
+  explains the prediction with itself. A prompt that asks *why* a horse ranks
+  where it does, or a question-driven eval, is needed to exercise the other
+  tools.
+- **Correct numbers, wrong claims.** Only one cited value was wrong (a
+  `dam_win_rate` of 0.174 attributed to a horse whose value is 0.0, copied from
+  another runner). But of 28 superlative claims ("highest Elo in the field",
+  "strongest pedigree"), 15 were false: the value cited is real, the
+  comparison is not. A field/value check alone would pass all of them. This
+  is the concrete case for Phase 3: the validator has to check claims
+  (comparisons and ranks within the field), not just values. The superlative
+  count is a keyword heuristic over the claim text, so treat 15/28 as rough.
+- Caveat on explanations: XGBRanker leans on RPR/TSR, which the agent can't
+  cite, so even true reasons can underplay what drives a ranking.
+
+Review: one independent review of the branch before merge found 2 real bugs
+(context fields returned as `going` but only citable as `race_going`, which
+would have rejected valid answers; Bedrock rejecting an empty assistant turn
+during a repair) and 4 smaller loop/labelling issues. All fixed test-first.
+The eval above was re-run from scratch on the fixed code.
