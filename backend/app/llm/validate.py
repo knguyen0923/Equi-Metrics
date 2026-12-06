@@ -43,7 +43,10 @@ _TOP_RANK_PHRASES = re.compile(
 )
 _HIGH_WORDS = {"highest", "best", "strongest", "top", "most", "greatest", "leading", "biggest", "largest"}
 _LOW_WORDS = {"lowest", "worst", "weakest", "least", "smallest"}
-_FIELD_WORDS = re.compile(r"\b(field|race|all runners|every runner|rivals|everyone|whole)\b", re.IGNORECASE)
+_FIELD_WORDS = re.compile(
+    r"\b(field|race|all (runners|horses)|every (runner|horse)|any other|others|rivals|competitors|everyone|whole)\b",
+    re.IGNORECASE,
+)
 _PICK_WORDS = re.compile(r"\b(picks?|selections?|top (two|three|2|3))\b", re.IGNORECASE)
 _ORDINAL_WORDS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
 _ORDINALS = ("first", "second", "third")

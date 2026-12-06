@@ -355,3 +355,12 @@ def test_picks_scope_ignores_duplicate_and_invalid_picks():
     second = elo(gamma, "rank", scope="picks", rank=2)
     _, report = check(f, pick_for(beta), pick_for(beta), pick_for(gamma, second))
     assert all(c.ok for c in report.checks if c.horse == "Gamma"), report.errors
+
+
+def test_more_field_wide_phrases_conflict_with_picks_scope():
+    f = toy_facts()
+    gamma, delta = f.ranking[2], f.ranking[3]
+    for claim in ["Highest Elo among all horses.", "Higher Elo than any other horse.", "Best Elo of its competitors."]:
+        bad = reason("horse_elo_before", 1500, claim=claim, comparison=Comparison(kind="highest", scope="picks"))
+        _, report = check(f, pick_for(gamma, bad), pick_for(delta))
+        assert_caught(report, "whole field")
