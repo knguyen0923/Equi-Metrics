@@ -62,9 +62,9 @@ Tasks:
   - LLM zero-shot
   - LLM with 3 example races in the prompt (from the training-era data, never the eval sample)
   - LLM with **anonymized horse names** ("Horse A, B, C…"), to check whether it recognizes famous horses and races from its training data
-- [ ] Results table and a short written conclusion in `TAKEAWAYS.md`.
+- [x] Results table and a short written conclusion in `TAKEAWAYS.md`.
 
-**Status (2026-12-05):** harness built and piloted on branch `phase-1-llm-benchmark`; the full run (300 races x 3 runs x 3 configs, ~15 h locally, resumable) is not done yet, so the results table is still open.
+**Status (2026-12-06):** done. Full run finished (300 races x 3 runs x 3 configs). The LLM scored 15–16% top-1, at the 14.7% random-guess line and well below the 38.5% favorite baseline. Few-shot and anonymized names made no difference. Under 1% invalid output. Table and conclusion are in `TAKEAWAYS.md`.
 
 **Done when:** the comparison table exists with mean ± std across runs, and the conclusion states what the numbers show.
 
@@ -144,7 +144,7 @@ Tasks:
 
 Replace X/Y/Z with measured numbers from `TAKEAWAYS.md`.
 
-- **Phase 1:** Benchmarked direct LLM ranking against the trained XGBRanker on ~300 held-out races (3 runs each, with schema-validated JSON output); the LLM reached X% top-1 vs. 64.8%, and a name-anonymization test checked whether it was recognizing famous races.
+- **Phase 1:** Benchmarked direct LLM ranking against the trained XGBRanker on ~300 held-out races (3 runs each, with schema-validated JSON output); the LLM reached ~15% top-1 (random-guess level) vs. 38.5% for the market favorite, and a name-anonymization test checked whether it was recognizing famous races.
 - **Phases 2 + 3:** Built a race analyst agent that calls the XGBRanker and race data as tools, and fact-checks every generated claim against the dataset, cutting unsupported claims from X% to Y%.
 - **Phase 4:** Shipped verified race previews to paid users, behind a feature flag, tier gating, rate limits and a spend cap.
 - **Phase 5:** Built a text-to-SQL agent that checks every table and column against the live schema before running a query, catching X% of invalid queries on a 30-question eval set.

@@ -251,3 +251,49 @@ Consequences for the roadmap:
   earlier appearance, so they are not leaking the same race's rating, but
   the model was trained on same-race ratings, so its custom-race behavior is
   worth a separate look.
+
+## LLM roadmap — Phase 1 benchmark: LLM ranking vs. XGBRanker (2026-12-06)
+
+Setup: `qwen3.5:9b` on local Ollama (temperature 0.7, 16k context), 300
+held-out races sampled with seed 42, 3 runs per configuration (run index is
+the sampling seed). The LLM sees the race card from `build_race_card`, so no
+RPR/TSR, result or BSP columns. It must return a JSON ranking that is an
+exact permutation of the runners, with one retry on a validation error.
+Raw rows: `backend/results/phase1.jsonl`. Reproduce the table with
+`python -m scripts.eval_llm_ranker report`.
+
+| Ranking | Top-1 | NDCG@3 | Invalid | Retried | Latency |
+|---|---|---|---|---|---|
+| Random guess (expected, mean field 8.4) | 14.7% | – | – | – | – |
+| Favorite (lowest `runner_sp_dec`) | 38.5% | 0.607 | – | – | – |
+| XGBRanker as-is (uses post-race RPR/TSR, not a fair opponent) | 75.3% | 0.861 | – | – | – |
+| XGBRanker, RPR/TSR masked (approximate) | 29.3% | 0.512 | – | – | – |
+| LLM zero-shot | 15.2% ± 0.2 | 0.331 ± 0.007 | 0.6% | 2.4% | 10.7 s |
+| LLM few-shot (3 example races) | 15.4% ± 0.2 | 0.329 ± 0.004 | 0.7% | 1.7% | 10.4 s |
+| LLM anonymized names | 16.1% ± 0.2 | 0.341 ± 0.005 | 0.7% | 1.2% | 10.3 s |
+
+± is the standard deviation across the 3 runs. 2,700 LLM calls in total,
+9.7M input / 141k output tokens, $0 (local).
+
+What the numbers show:
+
+- **Direct LLM ranking is no better than guessing.** 15–16% top-1 sits on
+  the 14.7% random-guess line and less than half the favorite baseline. The
+  favorite baseline is the honest comparison, since the LLM sees no RPR/TSR.
+  The LLM loses to the market by 23 points, and also to the masked
+  XGBRanker, which itself is below the favorite.
+- **Few-shot examples did not help.** Three worked example races changed
+  top-1 by 0.2 points, within noise.
+- **No sign the model recognizes famous horses.** Anonymized names scored
+  slightly higher, not lower. With 300 races, the standard error on a ~15%
+  top-1 is about 2 points, so the 0.9-point gap is noise. The run-to-run ±
+  is small because it only measures sampling randomness on the same races,
+  not race-to-race variation.
+- **Structured output was the part that worked.** Under 1% of races ended
+  invalid after one retry, and 1–2% needed the retry, so Pydantic
+  validation plus a single error-feedback retry is enough for a 9B local
+  model.
+- Caveat: this is one small local model with one prompt style. It shows
+  that a small LLM ranking from the card alone carries no signal here. It
+  does not show that no LLM could. That supports Phase 2's plan of having
+  the LLM call the real model as a tool instead of ranking by itself.
