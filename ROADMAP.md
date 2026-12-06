@@ -79,16 +79,18 @@ Tasks:
 **Posting lines covered:** tool use · chaining model calls and tools into multi-step agent workflows · retries, fallbacks and error handling · structured output.
 
 Tasks:
-- [ ] Tools in `backend/app/llm/tools.py`, thin wrappers over existing registry functions, with validated arguments:
+- [x] Tools in `backend/app/llm/tools.py`, thin wrappers over existing registry functions, with validated arguments:
   - `predict_field(context, profile_ids)` → `registry.predict_custom`
   - `get_race_card(race_key)`
   - `horse_profile(name)` → reuse `registry.search_horses`
   - `jockey_trainer_stats(name, surface?, distance_category?)`, a simple aggregate over `test_races.csv`
-- [ ] Agent loop in `backend/app/llm/agent.py`. Either hand-roll it (mirroring PikaRAG's `/analyze`) or use LangGraph if PikaRAG's Phase 5 went that way. Max steps, one retry per failed tool call, and a fallback answer if the loop runs out.
-- [ ] Output schema, e.g. `RacePreview { picks: [{ horse, model_rank, reasons: [{ claim, field, value }] }], summary }`. Each reason names the **data field** it relies on (e.g. `horse_elo_before`, `runner_rpr`).
-- [ ] Tests with a scripted fake LLM covering a correct tool sequence, a bad tool argument, a tool error, hitting the step limit, and malformed final JSON.
+- [x] Agent loop in `backend/app/llm/agent.py`. Either hand-roll it (mirroring PikaRAG's `/analyze`) or use LangGraph if PikaRAG's Phase 5 went that way. Max steps, one retry per failed tool call, and a fallback answer if the loop runs out.
+- [x] Output schema, e.g. `RacePreview { picks: [{ horse, model_rank, reasons: [{ claim, field, value }] }], summary }`. Each reason names the **data field** it relies on (e.g. `horse_elo_before`, `jockey_win_rate`; RPR/TSR are banned).
+- [x] Tests with a scripted fake LLM covering a correct tool sequence, a bad tool argument, a tool error, hitting the step limit, and malformed final JSON.
 
 **Done when:** the agent produces a valid `RacePreview` for any field the custom race builder can create, and all agent tests run in CI with the fake client.
+
+**Status (2026-12-06):** done on branch `phase-2-race-agent`. Live eval on 30 custom fields with local qwen: 100% valid previews, 0 fallbacks, 179/180 cited values correct, but only 13/28 "highest/best" claims true, and the agent only ever called `predict_field`. Phase 3 has to check claims (comparisons within the field), not just values. Details in `TAKEAWAYS.md`.
 
 ---
 
