@@ -355,3 +355,85 @@ Review: one independent review of the branch before merge found 2 real bugs
 would have rejected valid answers; Bedrock rejecting an empty assistant turn
 during a repair) and 4 smaller loop/labelling issues. All fixed test-first.
 The eval above was re-run from scratch on the fixed code.
+
+## LLM roadmap — Phase 3: fact-checking validator (2026-12-06)
+
+What it is: `app/llm/validate.py` checks every claim in a `RacePreview`
+before it is returned: the horse is in the field, `model_rank` is the
+registry's, the field is citable (never RPR/TSR or another post-race column),
+the value matches that horse's data at the precision cited, and any
+**declared comparison** ("highest Elo in the field", "2nd among the picks")
+is true and matches the sentence. Comparison wording without a declaration
+("higher Elo than B") is rejected, because Phase 2 showed the real gap is
+true numbers with false comparisons. Failures go back to the LLM once; claims
+that still fail are dropped (`partial`, with a fixed summary built from the
+model ranking); if nothing verified is left, only the model ranking is
+returned. 40 new tests (270 total), including the roadmap's planted errors
+(wrong Elo, invented horse, wrong rank, invented column) and nine more.
+
+Live eval: 50 seeded custom fields, local `qwen3.5:9b`, questions rotating
+through a general preview, jockeys/trainers, a horse's profile, and "why A
+above B". Reproduce with `python -m scripts.eval_previews run` then `report`.
+
+| Metric | Result |
+|---|---|
+| Claims generated (first answers) | 173 |
+| Claims rejected | 27 |
+| **Unsupported-claim rate before validation** | **15.6%** (27/173) |
+| **Unsupported-claim rate after validation** | **0%** of 159 shown (validator's own view) |
+| Hand audit of 40 random shown claims | 40/40 true as written |
+| Outcomes | verified 86%, partial 8%, fallback 6% |
+| Retry success (failed claims → fully verified) | 83% |
+| Rejections by check | 10 undeclared comparison, 10 comparison/wording mismatch, 6 false comparison, 1 wrong value |
+| Tool calls | `predict_field` 50, `jockey_trainer_stats` 75 |
+| Latency p50 / p95 | 50 s / 67 s |
+
+By question: jockey/trainer 100% verified (1.3% unsupported before), profile
+92% (20%), general preview 85% (26%), why-A-above-B 67% (38.5%).
+
+What the numbers show:
+
+- **Nothing unsupported reached the output, and the audit agrees.** The
+  validator's 0% is true by construction (failing claims are dropped), so 40
+  shown claims were checked by hand against the data: all true. The audit
+  found one check that slipped: a sentence saying "among all horses" was
+  declared as a picks-only comparison. The claim happened to be true; the
+  wording rule was widened afterwards (not reflected in the run above).
+- **"Unsupported" mostly means "not checkable as written", not "false".**
+  Reading the 27 rejected claims against the data: 4 were false (an Elo
+  "highest in the field" that was 2nd, two "higher/lower" claims between
+  horses tied at 1500, and "trainer record not available" for a trainer with
+  10 wins), 2 were debatable because of tied values, and 21 were true but
+  stated in a way the validator can't verify (an undeclared "higher than", or
+  "in the field" declared as picks-only). Strictness has a cost: all 3
+  fallbacks were why-A-above-B answers whose claims were true, but the model
+  failed twice to declare the two-horse comparison.
+- **Varied questions made the agent use its tools.** The jockey/trainer
+  question produced 75 `jockey_trainer_stats` calls (Phase 2's single
+  question produced none), and those claims were the most reliable.
+- **Limits, stated plainly:**
+  - Only the cited field is checked. Half the shown claims (80/159) carry
+    extra numbers, e.g. "win rate 0.25 with 31 wins from 124 runs". All the
+    extra numbers in the audit sample were right, but they are not verified.
+  - Summaries of fully verified previews are free text and not checked. The
+    audited ones had correct numbers but make causal claims the validator
+    can't judge. One said the model ranks Meepmeep above Houndswood Willow
+    "primarily due to" a higher Elo, while the 3rd-ranked horse had the
+    highest Elo of all. The model's real drivers include RPR/TSR, which the
+    agent can't see, so "why" explanations are plausible stories, not
+    attributions.
+  - Ties: "rank N" uses competition ranking (ties share the better rank), so
+    "third highest at 13%" for a horse tied for 2nd is rejected. Allowing any
+    rank within a tie would be a fair refinement.
+- **What Phase 4 should take from this:** show verified and partial previews
+  with the "partially verified" label as planned. Drop or check summaries for
+  partial previews (already replaced) and consider showing only the
+  structured reasons, not the free-text summary. Add a worked example of a
+  two-horse comparison to the prompt before shipping the why-A-above-B use.
+
+Review: an independent review before the live run found 7 important issues
+(e.g. any percent-scaled win rate passed when the true rate was 0, "a higher
+Elo than B" slipped past the comparison check, comparisons on jockey stats
+could never pass, a pruned preview could keep a claim that pruning made
+false). All fixed test-first, and the eval above was re-run from scratch on
+the fixed validator.
