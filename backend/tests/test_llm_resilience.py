@@ -103,3 +103,15 @@ def test_fake_client_exhausted_script_fails_loudly():
     fake = FakeLLMClient([])
     with pytest.raises(AssertionError):
         fake.complete("s", "u")
+
+
+def test_chat_retries_one_transient_error_and_respects_the_breaker():
+    client, fake, clock = make([TransientLLMError("x"), "ok"])
+    assert client.chat("S", [{"role": "user", "content": "U"}], []).text == "ok"
+    assert len(fake.chat_calls) == 2
+
+    client, fake, clock = make([TransientLLMError("a"), TransientLLMError("b")], retries=1, threshold=1)
+    with pytest.raises(TransientLLMError):
+        client.chat("S", [{"role": "user", "content": "U"}], [])
+    with pytest.raises(CircuitOpenError):
+        client.chat("S", [{"role": "user", "content": "U"}], [])

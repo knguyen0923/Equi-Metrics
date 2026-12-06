@@ -69,3 +69,69 @@ def test_temperature_reaches_inference_config():
     stub = StubBedrock({"output": {"message": {"content": [{"text": "x"}]}}, "usage": {}})
     BedrockClient(model_id="m", region="us-east-1", client=stub, temperature=0.7).complete("S", "U")
     assert stub.kwargs["inferenceConfig"]["temperature"] == 0.7
+
+
+# --- tool-calling chat ---------------------------------------------------
+
+from app.llm.client import ToolCall, ToolSpec  # noqa: E402
+
+SPEC = ToolSpec(name="lookup", description="Look it up", parameters={"type": "object", "properties": {}})
+
+
+def test_chat_sends_tool_config_and_merges_tool_results():
+    stub = StubBedrock(
+        {
+            "output": {"message": {"content": [{"text": "ok"}]}},
+            "usage": {"inputTokens": 4, "outputTokens": 1},
+        }
+    )
+    messages = [
+        {"role": "user", "content": "U"},
+        {
+            "role": "assistant",
+            "content": "thinking",
+            "tool_calls": [ToolCall("t1", "lookup", {"q": 1}), ToolCall("t2", "lookup", {"q": 2})],
+        },
+        {"role": "tool", "tool_call_id": "t1", "name": "lookup", "content": '{"a": 1}'},
+        {"role": "tool", "tool_call_id": "t2", "name": "lookup", "content": '{"a": 2}'},
+    ]
+    resp = make(stub).chat("S", messages, [SPEC])
+    assert (resp.text, resp.tool_calls, resp.input_tokens) == ("ok", (), 4)
+    assert stub.kwargs["toolConfig"] == {
+        "tools": [{"toolSpec": {"name": "lookup", "description": "Look it up", "inputSchema": {"json": SPEC.parameters}}}]
+    }
+    assert stub.kwargs["messages"] == [
+        {"role": "user", "content": [{"text": "U"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {"text": "thinking"},
+                {"toolUse": {"toolUseId": "t1", "name": "lookup", "input": {"q": 1}}},
+                {"toolUse": {"toolUseId": "t2", "name": "lookup", "input": {"q": 2}}},
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"toolResult": {"toolUseId": "t1", "content": [{"text": '{"a": 1}'}]}},
+                {"toolResult": {"toolUseId": "t2", "content": [{"text": '{"a": 2}'}]}},
+            ],
+        },
+    ]
+
+
+def test_chat_without_tools_omits_tool_config_and_parses_tool_use():
+    stub = StubBedrock(
+        {
+            "output": {"message": {"content": [{"toolUse": {"toolUseId": "u1", "name": "lookup", "input": {"q": 3}}}]}},
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
+    )
+    resp = make(stub).chat("S", [{"role": "user", "content": "U"}], [])
+    assert "toolConfig" not in stub.kwargs
+    assert resp.tool_calls == (ToolCall("u1", "lookup", {"q": 3}),)
+
+
+def test_chat_maps_throttling_to_transient():
+    with pytest.raises(TransientLLMError):
+        make(StubBedrock(error=client_error("ThrottlingException"))).chat("S", [{"role": "user", "content": "U"}], [])
