@@ -156,8 +156,9 @@ def run_all(client_factory, configs, runs: int, sampled, examples, out_path: Pat
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     finished = done_keys(out_path)
-    total = runs * len(configs) * len(sampled)
-    written = len(finished)
+    planned = {(config, run, race_key) for run in range(runs) for config in configs for race_key, _ in sampled}
+    total = len(planned)
+    written = len(finished & planned)  # rows of other configs/runs in the file don't count toward this run
     started = time.monotonic()
     new_rows = 0
     with out_path.open("a") as handle:

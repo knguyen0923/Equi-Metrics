@@ -205,3 +205,17 @@ def test_run_all_retries_transient_rows_and_load_rows_keeps_the_latest(tmp_path)
     assert len(fake.calls) == 1 and len(out.read_text().splitlines()) == 2
     rows = _load_rows(out)
     assert len(rows) == 1 and rows[0]["valid"] is True
+
+
+def test_run_all_progress_counts_only_this_invocations_keys(tmp_path):
+    out = tmp_path / "r.jsonl"
+    other = {"config": "anonymized", "run": 0, "error": None}
+    # 20 finished rows from another config, plus one finished row from this plan
+    rows = [dict(other, race_key=f"x{i}") for i in range(20)]
+    rows.append({"config": "zero_shot", "run": 0, "race_key": "r0", "error": None})
+    out.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    pool = [(f"r{i}", three(f"r{i}")) for i in range(11)]
+    fake = FakeLLMClient([ok(f"r{i}-h0", f"r{i}-h1", f"r{i}-h2") for i in range(1, 11)])
+    messages = []
+    run_all(lambda run: fake, ["zero_shot"], 1, pool, [], out, log=messages.append)
+    assert messages == ["11/11 rows, ~0.0 h left"]
