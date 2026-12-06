@@ -1,13 +1,21 @@
 # All /simulations/* endpoints: running a custom-race simulation, fetching a
 # logged-in user's history, and the static model-evaluation stats table.
+import logging
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Optional
 
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 
+from app.config import settings
 from app.db import get_simulations_collection
+from app.llm.agent import run_agent
+from app.llm.client import build_client
+from app.llm.evidence import evidence
+from app.llm.validate import ranking_summary
 from app.ml import registry
 from app.models.simulation import (
     CustomRaceRequest,
@@ -16,11 +24,17 @@ from app.models.simulation import (
     HorseProfile,
     HorseResult,
     ModelStat,
+    PreviewAvailability,
+    PreviewPick,
+    PreviewReason,
     RaceContextOptions,
+    RacePreviewResponse,
     SimulationRunResponse,
 )
 from app.rate_limit import limiter
-from app.security import get_current_user, get_optional_user
+from app.security import get_current_user, get_optional_user, require_tier
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/simulations", tags=["simulations"])
 
@@ -176,3 +190,85 @@ async def get_history_detail(
         model=doc["model"],
         results=doc["results"],
     )
+
+
+# --- Race preview ----------------------------------------------------------
+#
+# An LLM agent explains the model's ranking of a custom field, and every
+# claim is fact-checked before it's returned (app/llm/agent.py,
+# app/llm/validate.py). Off unless LLM_ENABLED is set: production keeps it
+# off (the local Ollama backend isn't reachable from Render), so this is
+# demoed locally.
+
+_UNAVAILABLE_MESSAGE = (
+    "We couldn't produce a verified preview for this race. The model's ranking above is unaffected."
+)
+
+
+def _require_llm_enabled() -> None:
+    # Listed first in the endpoint's dependencies, so a disabled feature is
+    # a 404 before any auth check reveals that the route exists.
+    if not settings.llm_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+@lru_cache(maxsize=1)
+def get_llm_client():
+    """One client per process, built from settings (LLM_BACKEND etc.). Tests
+    override this dependency with a scripted fake."""
+    return build_client(settings)
+
+
+@router.get("/preview/available", response_model=PreviewAvailability)
+async def preview_available():
+    return PreviewAvailability(enabled=settings.llm_enabled)
+
+
+@router.post("/preview", response_model=RacePreviewResponse)
+@limiter.limit("5/minute")
+async def generate_preview(
+    request: Request,
+    payload: CustomRaceRequest,
+    _enabled: None = Depends(_require_llm_enabled),
+    user: dict = Depends(require_tier("paid")),
+    llm_client=Depends(get_llm_client),
+):
+    context = {
+        "course": payload.course,
+        "going": payload.going,
+        "race_class": payload.race_class,
+        "region": payload.region,
+        "surface": payload.surface,
+        "distance_category": payload.distance_category,
+    }
+    # The LLM client is sync, so the agent runs in a worker thread. An
+    # invalid field raises ValueError -> 400 via main.py's handler.
+    result = await run_in_threadpool(run_agent, llm_client, context, payload.profile_ids)
+
+    cost = (
+        result.input_tokens * settings.llm_price_input_per_mtok
+        + result.output_tokens * settings.llm_price_output_per_mtok
+    ) / 1_000_000
+    logger.info(
+        "race_preview status=%s steps=%d input_tokens=%d output_tokens=%d latency_s=%.1f cost_usd=%.6f user=%s",
+        result.status,
+        result.steps,
+        result.input_tokens,
+        result.output_tokens,
+        result.latency_s,
+        cost,
+        user["_id"],
+    )
+
+    summary = ranking_summary(result.model_ranking)
+    if result.preview is None:
+        return RacePreviewResponse(status="unavailable", picks=[], summary=summary, message=_UNAVAILABLE_MESSAGE)
+    picks = [
+        PreviewPick(
+            horse=pick.horse,
+            modelRank=pick.model_rank,
+            reasons=[PreviewReason(claim=r.claim, field=r.field, evidence=evidence(r)) for r in pick.reasons],
+        )
+        for pick in result.preview.picks
+    ]
+    return RacePreviewResponse(status=result.status, picks=picks, summary=summary)

@@ -113,3 +113,36 @@ class ModelStat(BaseModel):
     ndcg3: str
     ndcg5: str
     ndcg10: str
+
+
+# --- Race preview (POST /simulations/preview) -------------------------------
+# Only fact-checked reasons reach the frontend (see app/llm/validate.py), each
+# with a display-ready `evidence` label for the data it rests on.
+
+
+class PreviewAvailability(BaseModel):
+    enabled: bool
+
+
+class PreviewReason(BaseModel):
+    claim: str
+    field: str
+    evidence: str
+
+
+class PreviewPick(BaseModel):
+    horse: str
+    modelRank: int
+    reasons: list[PreviewReason]
+
+
+class RacePreviewResponse(BaseModel):
+    # "verified": every claim checked out. "partial": claims that couldn't
+    # be checked were removed. "unavailable": no verified preview (the model
+    # ranking itself is already on the page).
+    status: str
+    picks: list[PreviewPick]
+    # Always built from the model ranking, never the LLM's free text, which
+    # can make causal claims the validator can't check.
+    summary: str
+    message: Optional[str] = None
