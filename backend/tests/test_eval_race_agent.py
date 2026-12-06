@@ -32,8 +32,7 @@ def tool_then_answer(context, profile_ids):
                         "model_rank": 1,
                         "reasons": [
                             {"claim": "c", "field": "win_probability", "value": top["win_probability"]},
-                            {"claim": "c", "field": "horse_elo_before", "value": -1},
-                            {"claim": "c", "field": "jockey_win_rate", "value": 0.2},
+                            {"claim": "c", "field": "horse_elo_before", "value": top["horse_elo_before"]},
                         ],
                     }
                 ],
@@ -52,8 +51,8 @@ def test_run_all_writes_one_row_per_field_and_resumes(tmp_path):
     rows = [json.loads(line) for line in out.read_text().splitlines()]
     assert [r["field_id"] for r in rows] == [f[0] for f in fields]
     row = rows[0]
-    assert row["status"] == "ok" and row["steps"] == 2 and row["tool_errors"] == 0
-    assert (row["values_checked"], row["values_matched"]) == (2, 1)  # jockey_win_rate is unchecked
+    assert row["status"] == "verified" and row["steps"] == 2 and row["tool_errors"] == 0
+    assert (row["values_checked"], row["values_matched"]) == (2, 2)
     again = FakeLLMClient([])
     run_all(again, fields, out, log=lambda m: None)
     assert again.chat_calls == []
@@ -81,7 +80,7 @@ def test_value_status():
     assert value_status("win_probability", "fifty", row) is False
 
 
-def row(status="ok", reason=None, steps=2, latency=10.0, calls=1, errors=0, repaired=False, checked=2, matched=2, top3=True):
+def row(status="verified", reason=None, steps=2, latency=10.0, calls=1, errors=0, repaired=False, checked=2, matched=2, top3=True):
     return {
         "status": status,
         "fallback_reason": reason,

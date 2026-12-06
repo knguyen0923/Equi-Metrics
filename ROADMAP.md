@@ -101,20 +101,22 @@ Tasks:
 **Goal:** Reject any preview claim that doesn't match the data. This mirrors the posting's "check AI output against real data and metadata before it is used."
 
 Tasks:
-- [ ] `backend/app/llm/validate.py` runs these checks on every `RacePreview`:
+- [x] `backend/app/llm/validate.py` runs these checks on every `RacePreview`:
   - every `horse` is in the field
   - every `model_rank` matches the registry's actual output for that field
   - every `field` is a real column in the allowlist (no invented stats)
   - every `value` matches the data for that horse, with a small tolerance for rounded numbers
-- [ ] When a preview fails, send the specific failures back to the LLM for one retry. If it still fails, drop the failing reasons and mark the preview "partially verified", or return only the model ranking with no LLM text.
-- [ ] Eval script `backend/scripts/eval_previews.py` on ~50 races, reporting:
+- [x] When a preview fails, send the specific failures back to the LLM for one retry. If it still fails, drop the failing reasons and mark the preview "partially verified", or return only the model ranking with no LLM text.
+- [x] Eval script `backend/scripts/eval_previews.py` on ~50 races, reporting:
   - claims generated
   - claims rejected
   - retry success rate
   - the **unsupported-claim rate before and after validation**
-- [ ] Planted-error tests: hand-written previews with a wrong Elo, an invented horse, a wrong rank and an invented column, each of which must be caught.
+- [x] Planted-error tests: hand-written previews with a wrong Elo, an invented horse, a wrong rank and an invented column, each of which must be caught.
 
 **Done when:** the before and after unsupported-claim rates are in `TAKEAWAYS.md`, and the planted-error tests run in CI.
+
+**Status (2026-12-06):** done on branch `phase-3-validator`. 50 custom fields with local qwen and mixed questions: unsupported claims 15.6% of first answers → 0% of shown claims, and a hand audit found 40/40 sampled shown claims true. 86% verified, 8% partial, 6% fallback. Comparisons are declared and checked (agreed scope change from values-only). Most rejected claims were true but uncheckable as written; extra numbers inside a claim and free-text summaries are not verified yet. Details in `TAKEAWAYS.md`.
 
 ---
 
@@ -147,6 +149,6 @@ Tasks:
 Replace X/Y/Z with measured numbers from `TAKEAWAYS.md`.
 
 - **Phase 1:** Benchmarked direct LLM ranking against the trained XGBRanker on ~300 held-out races (3 runs each, with schema-validated JSON output); the LLM reached ~15% top-1 (random-guess level) vs. 38.5% for the market favorite, and a name-anonymization test checked whether it was recognizing famous races.
-- **Phases 2 + 3:** Built a race analyst agent that calls the XGBRanker and race data as tools, and fact-checks every generated claim against the dataset, cutting unsupported claims from X% to Y%.
+- **Phases 2 + 3:** Built a race analyst agent that calls the XGBRanker and race data as tools, and fact-checks every generated claim (values and comparisons) against the dataset, cutting unsupported claims from 15.6% of generated claims to 0% of shown claims on a 50-race eval (40/40 hand-audited shown claims true).
 - **Phase 4:** Shipped verified race previews to paid users, behind a feature flag, tier gating, rate limits and a spend cap.
 - **Phase 5:** Built a text-to-SQL agent that checks every table and column against the live schema before running a query, catching X% of invalid queries on a 30-question eval set.

@@ -1,28 +1,32 @@
 """Race analyst agent: explains XGBRanker's ranking of a custom field by
-calling the model and the data as tools, and returns a RacePreview.
+calling the model and the data as tools, and returns a fact-checked
+RacePreview.
 
 The model stays the source of truth. The agent never ranks horses itself:
 every pick must carry the model_rank that predict_field returned, and every
-reason must cite a field the tools can return. Values are not fact-checked
-here (that is Phase 3); this module checks structure and consistency.
+claim is checked against the data by app/llm/validate.py before it is
+returned (horse, rank, field, value and any declared comparison).
 
 Loop: each step is one chat call. Tool errors go back to the LLM with a hint
-to fix the arguments (one retry); a tool that fails twice is disabled. A final
-answer that fails the checks gets one repair round. Anything else that goes
-wrong (step limit, second bad answer, predict_field disabled, LLM down) falls
-back to the bare model ranking with no LLM text.
+to fix the arguments (one retry); a tool that fails again in a later turn is
+disabled. A final answer that fails parsing or validation gets one repair
+round with the specific failures. If the repair also fails, the failing
+claims are dropped and the result is "partial"; if nothing verified is left,
+or anything else goes wrong (step limit, predict_field disabled, LLM down),
+it falls back to the bare model ranking with no LLM text.
 """
 
 import json
 import time
 from dataclasses import dataclass, field
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 
 from app.llm.client import CircuitOpenError, LLMError, TransientLLMError
-from app.llm.race_card import _COUNTRY_SUFFIX, FORBIDDEN_COLUMNS
+from app.llm.preview import Comparison, Pick, RacePreview, Reason  # noqa: F401  (re-exported)
 from app.llm.ranking import _extract_json_object
 from app.llm.tools import CITABLE_FIELDS, TOOL_SPECS, ToolError, execute
+from app.llm.validate import ValidationReport, build_facts, prune_until_verified, validate_preview
 from app.ml import registry
 
 DEFAULT_QUESTION = "Preview this race: which horses does the model favor, and why?"
@@ -32,91 +36,40 @@ The model is the only source of predictions: never rank horses yourself.
 
 Workflow:
 1. Call predict_field with exactly the context and profile_ids you are given.
-2. Optionally call horse_profile or jockey_trainer_stats to support your explanation.
+2. Call horse_profile or jockey_trainer_stats when they help answer the question.
 3. Reply with JSON only, no other text, in this form:
-{{"picks": [{{"horse": "<name>", "model_rank": <int>, "reasons": [{{"claim": "<one sentence>", "field": "<field name>", "value": <value>}}]}}], "summary": "<two or three sentences>"}}
+{{"picks": [{{"horse": "<name>", "model_rank": <int>, "reasons": [{{"claim": "<one sentence>", "field": "<field name>", "value": <value>, "comparison": null}}]}}], "summary": "<two or three sentences>"}}
 
 Rules:
 - 1 to 3 picks, normally the model's top 3, with model_rank exactly as predict_field returned it.
-- Every reason cites one field name and its value exactly as it appears in a tool result. Never invent values.
+- Every reason cites one field name and that horse's value exactly as it appears in a tool result. Never invent values.
+- If a claim compares the horse with others (highest, lowest, best, top, more than, ranks 2nd...), set
+  "comparison": {{"kind": "highest" | "lowest" | "rank", "scope": "field" | "picks", "rank": <int, only for kind "rank", 1 = highest>}}.
+  To compare two picked horses (e.g. "why A above B"), pick both and use scope "picks".
+  Otherwise leave "comparison": null and don't use comparison words (higher, more than, ahead of...).
+- Every claim is checked against the data. Claims with wrong values or false or undeclared comparisons are removed.
 - Citable fields: {", ".join(sorted(CITABLE_FIELDS))}."""
-
-
-class Reason(BaseModel):
-    claim: str = Field(min_length=1)
-    field: str
-    value: str | float | int | bool | None
-
-
-class Pick(BaseModel):
-    horse: str
-    model_rank: int = Field(ge=1)
-    reasons: list[Reason] = Field(min_length=1)
-
-
-class RacePreview(BaseModel):
-    picks: list[Pick] = Field(min_length=1, max_length=3)
-    summary: str = Field(min_length=1)
 
 
 @dataclass
 class AgentResult:
-    status: str  # "ok" | "fallback"
+    status: str  # "verified" | "partial" | "fallback"
     preview: RacePreview | None
     model_ranking: list[dict]
     fallback_reason: str | None
     steps: int
     tool_calls: list[dict] = field(default_factory=list)
     repaired: bool = False
+    validation_retried: bool = False  # the repair was for failed claims (not a parse error)
     input_tokens: int = 0
     output_tokens: int = 0
     latency_s: float = 0.0
+    first_report: ValidationReport | None = None  # first validated answer: the "before"
+    first_preview: RacePreview | None = None  # that answer, names normalized (for audits)
+    final_report: ValidationReport | None = None  # what is returned: the "after"
 
 
 _NOT_CALLED = "call predict_field with this race's field (the context and profile_ids given) before answering"
-
-
-def _name_lookup(ranking: list[dict]) -> dict[str, str]:
-    """Full names, plus names without their country suffix when that is unambiguous."""
-    lookup = {r["horse"]: r["horse"] for r in ranking}
-    short: dict[str, list[str]] = {}
-    for r in ranking:
-        short.setdefault(_COUNTRY_SUFFIX.sub("", r["horse"]), []).append(r["horse"])
-    for name, full in short.items():
-        if len(full) == 1:
-            lookup.setdefault(name, full[0])
-    return lookup
-
-
-def check_preview(preview: RacePreview, ranking: list[dict] | None) -> tuple[RacePreview, list[str]]:
-    """Returns the preview with horse names normalized, and a list of errors
-    (empty means it passes). `ranking` is None when predict_field has not
-    been called for this field."""
-    if ranking is None:
-        return preview, [_NOT_CALLED]
-    names = _name_lookup(ranking)
-    ranks = {r["horse"]: r["model_rank"] for r in ranking}
-    errors: list[str] = []
-    seen: set[str] = set()
-    picks = []
-    for pick in preview.picks:
-        full = names.get(pick.horse)
-        if full is None:
-            errors.append(f"{pick.horse!r} is not in this field")
-            picks.append(pick)
-            continue
-        if full in seen:
-            errors.append(f"{full} is picked twice")
-        seen.add(full)
-        if pick.model_rank != ranks[full]:
-            errors.append(f"{full} has model_rank {ranks[full]}, not {pick.model_rank}")
-        for reason in pick.reasons:
-            if reason.field in FORBIDDEN_COLUMNS:
-                errors.append(f"field {reason.field!r} is a post-race value and can't be cited")
-            elif reason.field not in CITABLE_FIELDS:
-                errors.append(f"field {reason.field!r} is not a citable field")
-        picks.append(pick.model_copy(update={"horse": full}))
-    return preview.model_copy(update={"picks": picks}), errors
 
 
 def _parse_preview(text: str) -> RacePreview:
@@ -161,10 +114,15 @@ def run_agent(
     disabled: set[str] = set()
     called_predict = False
     repaired = False
+    validation_retried = False
+    facts = build_facts(expected["context"], expected["ranking"])
+    first_report: ValidationReport | None = None
+    first_preview: RacePreview | None = None
+    last_validated: tuple[RacePreview, ValidationReport] | None = None
     tokens = [0, 0]
     steps = 0
 
-    def finish(status, preview=None, reason=None):
+    def finish(status, preview=None, reason=None, final_report=None):
         return AgentResult(
             status=status,
             preview=preview,
@@ -173,10 +131,24 @@ def run_agent(
             steps=steps,
             tool_calls=log,
             repaired=repaired,
+            validation_retried=validation_retried,
             input_tokens=tokens[0],
             output_tokens=tokens[1],
             latency_s=time.perf_counter() - started,
+            first_report=first_report,
+            first_preview=first_preview,
+            final_report=final_report,
         )
+
+    def give_up(reason: str):
+        """Out of retries: return the verified part of the latest validated
+        answer, or fall back to the bare ranking."""
+        if last_validated is not None:
+            pruned = prune_until_verified(*last_validated, facts)
+            if pruned is not None:
+                return finish("partial", preview=pruned[0], final_report=pruned[1])
+            return finish("fallback", reason="no verified claims")
+        return finish("fallback", reason=reason)
 
     while steps < max_steps:
         steps += 1
@@ -228,25 +200,37 @@ def run_agent(
             continue
 
         # A reply with no tool calls is the final answer.
+        validation_failed = False
         try:
-            preview, errors = check_preview(_parse_preview(response.text), expected["ranking"] if called_predict else None)
+            parsed = _parse_preview(response.text)
         except ValueError as exc:
-            preview, errors = None, [str(exc)]
-        if not errors:
-            return finish("ok", preview=preview)
+            errors = [str(exc)]
+        else:
+            if not called_predict:
+                errors = [_NOT_CALLED]
+            else:
+                preview, report = validate_preview(parsed, facts)
+                if first_report is None:
+                    first_report, first_preview = report, preview
+                if report.ok:
+                    return finish("verified", preview=preview, final_report=report)
+                last_validated = (preview, report)
+                errors = report.errors
+                validation_failed = True
         if repaired:
-            return finish("fallback", reason="invalid final answer after repair: " + "; ".join(errors))
+            return give_up("invalid final answer after repair: " + "; ".join(errors))
         if steps >= max_steps:  # no step left to ask for a repair
-            return finish("fallback", reason=f"invalid final answer at step limit ({max_steps}): " + "; ".join(errors))
+            return give_up(f"invalid final answer at step limit ({max_steps}): " + "; ".join(errors))
         repaired = True
+        validation_retried = validation_failed
         messages.append({"role": "assistant", "content": response.text})
         messages.append(
             {
                 "role": "user",
                 "content": "Your answer was rejected:\n"
                 + "\n".join(f"- {e}" for e in errors)
-                + "\nFix these and reply with the corrected JSON only.",
+                + "\nFix these (or drop the claims you can't support) and reply with the corrected JSON only.",
             }
         )
 
-    return finish("fallback", reason=f"step limit ({max_steps}) reached")
+    return give_up(f"step limit ({max_steps}) reached")
