@@ -437,3 +437,62 @@ Elo than B" slipped past the comparison check, comparisons on jockey stats
 could never pass, a pruned preview could keep a claim that pruning made
 false). All fixed test-first, and the eval above was re-run from scratch on
 the fixed validator.
+
+## LLM roadmap — Phase 4: race previews in the app (2026-12-06)
+
+What shipped (to `main`, switched off in production): paid users get a
+"Generate race preview" button under their simulation results. The backend
+(`POST /simulations/preview`) runs the Phase 3 agent and validator and
+returns only verified reasons, each with a label for the data it rests on
+("Elo 1,628 · highest among picks", "Jockey win rate 18.5% (Turf)"), plus a
+summary built from the model ranking. The LLM's own free text is never
+shown, because Phase 3 found its causal "why" claims can be wrong. Gating:
+`LLM_ENABLED` (404 when off, checked before auth), `require_tier("paid")`,
+5 requests/minute, at most 2 previews at once and a 3-minute time budget
+(the sync agent runs in FastAPI's shared worker threads). Each request logs
+steps, tokens, latency and estimated cost.
+
+**$0 by design.** Ken chose not to pay for a hosted model, so previews run on
+local Ollama (`qwen3.5:9b`) and the feature is off on the live site (Render
+can't reach a local model). The Bedrock client from Phases 0/2 stays a config
+switch. The roadmap's spend cap is deferred with it, since every request
+currently costs $0.
+
+Numbers:
+
+- Live end-to-end check (full HTTP stack, real Ollama, fake database): 200,
+  `verified`, 3 LLM calls, about 60 s, $0.
+- That first live preview only restated the model's win chances ("highest
+  win_probability among the picks"): true, but it explains nothing. One
+  prompt rule asking for at least one reason per pick from the horse's
+  profile or jockey/trainer stats changed that, on the same 12 seeded fields
+  as Phase 3:
+
+  | | Phase 3 prompt | Phase 4 prompt |
+  |---|---|---|
+  | Picks with a profile/stats reason | 13 / 23 | 20 / 22 |
+  | Shown claims that aren't the model's own output | 24 | 32 |
+  | Verified / partial / fallback | 10 / 0 / 2 | 9 / 1 / 2 |
+  | Unsupported claims before validation | 8 / 39 | 8 / 42 |
+
+  Twelve fields is a small sample, but the direction is clear and it cost
+  nothing in rejections. The 2 fallbacks are the same why-A-above-B fields
+  as before. (Phase 3's 50-field numbers were measured with the old prompt.)
+- Tests: 302 backend (32 new), 86 frontend (11 new).
+
+Review: an independent review found two real problems. (1) The evidence
+label formatted the LLM's cited value, so a win rate the validator accepted
+as a percentage (18.5 for 0.185) would have displayed as "1,850%". Labels now
+show the verified data value, and jockey/trainer stats say which filter they
+came from. (2) With no concurrency or time limit, a few slow local previews
+could tie up the worker threads every other request needs. Both were fixed
+test-first, along with a thread-safe circuit breaker, a 503 (not 400) for a
+misconfigured backend, and the readable 429 message.
+
+Before switching previews on anywhere public:
+
+- Rate limits are per IP, and behind Render's proxy everyone would share
+  one bucket. Key the preview limit by user, or configure forwarded IPs.
+- Add the monthly spend cap if a paid backend is used.
+- A cold local model can take over a minute; a hosted model would be much
+  faster.

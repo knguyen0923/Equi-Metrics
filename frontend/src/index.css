@@ -554,3 +554,91 @@ a {
     grid-template-columns: 1fr;
   }
 }
+/* Race preview — fact-checked reasons for the model's picks (see
+   components/RacePreview.jsx). Each reason shows the data it rests on. */
+
+.race-preview {
+  margin-top: 28px;
+  background: linear-gradient(180deg, var(--bg-card), #09111c);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+}
+
+.race-preview-note {
+  color: var(--text-muted);
+  margin-top: 10px;
+}
+
+.race-preview-note a {
+  color: var(--orange);
+  font-weight: 700;
+}
+
+.race-preview-error {
+  color: var(--orange);
+  margin-top: 10px;
+}
+
+.race-preview-body {
+  margin-top: 18px;
+}
+
+.race-preview-status {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+
+.race-preview-status--verified {
+  color: var(--green);
+}
+
+.race-preview-status--partial {
+  color: var(--orange-light);
+}
+
+.race-preview-pick {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.race-preview-pick h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.05rem;
+}
+
+.race-preview-pick ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.race-preview-pick li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.race-preview-evidence {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.race-preview-summary {
+  margin-top: 16px;
+  color: var(--text-muted);
+}

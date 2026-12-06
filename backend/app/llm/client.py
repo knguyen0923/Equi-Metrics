@@ -9,6 +9,7 @@ whether the service is up).
 """
 
 import json
+import threading
 import time
 from dataclasses import dataclass
 from typing import Protocol
@@ -79,9 +80,10 @@ class ChatClient(Protocol):
 class CircuitBreaker:
     """Closed -> open after `failure_threshold` consecutive failures; after
     `cooldown_s` it goes half-open and lets calls through: one success
-    closes it, one failure reopens it immediately. Not thread-safe and does
-    not limit concurrent half-open trials (fine for scripts; revisit in
-    Phase 4 when requests are concurrent)."""
+    closes it, one failure reopens it immediately. State changes are locked,
+    since one client is shared by concurrent race-preview requests; it does
+    not limit concurrent half-open trials (the preview endpoint caps
+    concurrency itself)."""
 
     def __init__(self, failure_threshold: int = 5, cooldown_s: float = 30.0, clock=time.monotonic):
         self._threshold = failure_threshold
@@ -89,20 +91,24 @@ class CircuitBreaker:
         self._clock = clock
         self._failures = 0
         self._opened_at: float | None = None
+        self._lock = threading.Lock()
 
     def allow(self) -> bool:
-        if self._opened_at is None:
-            return True
-        return self._clock() - self._opened_at >= self._cooldown  # half-open
+        with self._lock:
+            if self._opened_at is None:
+                return True
+            return self._clock() - self._opened_at >= self._cooldown  # half-open
 
     def record_success(self) -> None:
-        self._failures = 0
-        self._opened_at = None
+        with self._lock:
+            self._failures = 0
+            self._opened_at = None
 
     def record_failure(self) -> None:
-        self._failures += 1
-        if self._opened_at is not None or self._failures >= self._threshold:
-            self._opened_at = self._clock()  # (re)open
+        with self._lock:
+            self._failures += 1
+            if self._opened_at is not None or self._failures >= self._threshold:
+                self._opened_at = self._clock()  # (re)open
 
 
 class ResilientClient:
@@ -409,6 +415,8 @@ def build_client(settings) -> ResilientClient:
             model=settings.ollama_model,
             base_url=settings.ollama_base_url,
             timeout=settings.llm_timeout_seconds,
+            num_ctx=settings.ollama_num_ctx,
+            num_predict=settings.ollama_num_predict,
         )
     elif settings.llm_backend == "bedrock":
         if not settings.bedrock_model_id:

@@ -122,14 +122,16 @@ Tasks:
 
 ## Phase 4 — Ship it in the app (one weekend)
 
-- [ ] `POST /simulations/preview` (or attach a preview to a `custom-run` result), restricted to `tier == "paid"`, rate-limited with the existing `slowapi` setup, and only active when `LLM_ENABLED` is on.
-- [ ] Production uses the hosted client with the spend cap. Log tokens and cost per request.
-- [ ] Frontend: a "Race preview" panel on the simulation result page. Each reason shows the data value it's based on, e.g. "Elo 1,642, 2nd in field". Partially verified previews are labeled as such. Add vitest coverage in the same style as the existing page tests.
-- [ ] Backend tests: auth and tier gating, a disabled flag, a fake-LLM happy path, and the validator rejecting a bad preview.
+- [x] `POST /simulations/preview` (or attach a preview to a `custom-run` result), restricted to `tier == "paid"`, rate-limited with the existing `slowapi` setup, and only active when `LLM_ENABLED` is on.
+- [ ] Production uses the hosted client with the spend cap. Log tokens and cost per request. *(Logging done. Hosted client and spend cap deferred: Ken chose $0, local Ollama only.)*
+- [x] Frontend: a "Race preview" panel on the simulation result page. Each reason shows the data value it's based on, e.g. "Elo 1,642, 2nd in field". Partially verified previews are labeled as such. Add vitest coverage in the same style as the existing page tests.
+- [x] Backend tests: auth and tier gating, a disabled flag, a fake-LLM happy path, and the validator rejecting a bad preview.
 
 **Human-only:** Ken adds the hosted-LLM key to Render, sets the spend cap, and deploys.
 
 **Done when:** paid users see verified previews on the live site.
+
+**Status (2026-12-06):** done locally on branch `phase-4-race-preview`, with the "done when" changed by agreement. Ken chose $0, so previews run on local Ollama and `LLM_ENABLED` stays off in production (Render can't reach a local model). They work end to end locally for paid users: the feature flag, tier gating, rate and concurrency limits, verified reasons with data labels and the "partially verified" label are all in place. Going live later needs a hosted backend, the spend cap and per-user rate limits. Details in `TAKEAWAYS.md`.
 
 ---
 
@@ -150,5 +152,5 @@ Replace X/Y/Z with measured numbers from `TAKEAWAYS.md`.
 
 - **Phase 1:** Benchmarked direct LLM ranking against the trained XGBRanker on ~300 held-out races (3 runs each, with schema-validated JSON output); the LLM reached ~15% top-1 (random-guess level) vs. 38.5% for the market favorite, and a name-anonymization test checked whether it was recognizing famous races.
 - **Phases 2 + 3:** Built a race analyst agent that calls the XGBRanker and race data as tools, and fact-checks every generated claim (values and comparisons) against the dataset, cutting unsupported claims from 15.6% of generated claims to 0% of shown claims on a 50-race eval (40/40 hand-audited shown claims true).
-- **Phase 4:** Shipped verified race previews to paid users, behind a feature flag, tier gating, rate limits and a spend cap.
+- **Phase 4:** Built fact-checked race previews for paid users (feature flag, tier gating, rate, concurrency and time limits), running on a local model at $0 and kept off in production until a hosted backend is funded.
 - **Phase 5:** Built a text-to-SQL agent that checks every table and column against the live schema before running a query, catching X% of invalid queries on a 30-question eval set.

@@ -14,6 +14,8 @@ def settings(**overrides):
         bedrock_model_id="",
         bedrock_region="us-east-1",
         llm_timeout_seconds=60.0,
+        ollama_num_ctx=16384,
+        ollama_num_predict=1536,
     )
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -45,3 +47,27 @@ def test_build_client_bedrock():
 def test_build_client_unknown_backend():
     with pytest.raises(ValueError):
         build_client(settings(llm_backend="nope"))
+
+
+def test_new_llm_settings_defaults():
+    s = Settings(mongodb_uri="mongodb://x", jwt_secret="a" * 32, _env_file=None)
+    assert (s.ollama_num_ctx, s.ollama_num_predict) == (16384, 1536)
+    assert (s.llm_price_input_per_mtok, s.llm_price_output_per_mtok) == (0.0, 0.0)
+    assert s.llm_timeout_seconds == 120.0
+
+
+def test_build_client_passes_ollama_context_and_output_limits():
+    import json
+
+    import httpx
+
+    seen = {}
+
+    def handler(request):
+        seen["options"] = json.loads(request.content)["options"]
+        return httpx.Response(200, json={"message": {"content": "x"}})
+
+    client = build_client(settings(ollama_num_ctx=8192, ollama_num_predict=700))
+    client.inner._http = httpx.Client(base_url="http://ollama.test", transport=httpx.MockTransport(handler))
+    client.complete("S", "U")
+    assert seen["options"]["num_ctx"] == 8192 and seen["options"]["num_predict"] == 700

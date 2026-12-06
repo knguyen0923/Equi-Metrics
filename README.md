@@ -76,6 +76,44 @@ npm test
 npm run lint
 ```
 
+### Race previews (local LLM, paid tier)
+
+Under the results, paid users can generate a **race preview**: an LLM agent
+calls the XGBRanker and the race data as tools, and every claim it makes is
+fact-checked against the data before it's shown (see
+[backend/app/llm/agent.py](backend/app/llm/agent.py) and
+[backend/app/llm/validate.py](backend/app/llm/validate.py)). Claims that
+can't be verified are removed, and each remaining reason shows the data it
+rests on, e.g. "Elo 1,628 · highest among picks".
+
+It runs on a **local model via [Ollama](https://ollama.com)**, at no cost,
+so it's **off in production** (`LLM_ENABLED` is false by default, and Render
+can't reach a local Ollama). To try it locally:
+
+```bash
+ollama pull qwen3.5:9b           # then keep Ollama running
+```
+
+In `backend/.env`:
+
+```
+LLM_ENABLED=true
+MONGODB_URI=mongodb://localhost:27017   # a local MongoDB, not the live database
+```
+
+Use a local MongoDB for this (e.g. `docker run -p 27017:27017 mongo`), so
+demo accounts never land in the live database. Sign up in the app, then make
+that account paid:
+
+```bash
+mongosh equi_metrics --eval 'db.users.updateOne({email: "you@example.com"}, {$set: {tier: "paid"}})'
+```
+
+A preview takes about a minute on a laptop. The offline evals behind the
+feature are in `backend/scripts/` (`eval_llm_ranker.py`,
+`eval_race_agent.py`, `eval_previews.py`), with results in
+[TAKEAWAYS.md](TAKEAWAYS.md).
+
 ## Deployment
 
 - **Backend** → Render, via [render.yaml](render.yaml) (`uvicorn app.main:app`).

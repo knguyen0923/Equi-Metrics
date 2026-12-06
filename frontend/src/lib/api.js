@@ -57,7 +57,8 @@ async function request(path, { method = "GET", body, auth = false } = {}) {
     let detail = "Something went wrong. Please try again.";
     try {
       const data = await response.json();
-      detail = data.detail || detail;
+      // slowapi's 429s use `error` instead of FastAPI's `detail`.
+      detail = data.detail || data.error || detail;
     } catch {
       // response had no JSON body
     }
@@ -108,6 +109,9 @@ export const api = {
     return request(`/simulations/horses?${params.toString()}`);
   },
   runCustomSimulation: (payload) => request("/simulations/custom-run", { method: "POST", auth: true, body: payload }),
+  // Race preview (paid tier; off unless the backend sets LLM_ENABLED).
+  previewAvailable: () => request("/simulations/preview/available"),
+  generatePreview: (payload) => request("/simulations/preview", { method: "POST", auth: true, body: payload }),
   // Both return a Stripe-hosted URL to redirect the browser to — see
   // backend/app/routers/billing.py. No price_id needed while there's only
   // one paid tier; the backend falls back to its configured default.

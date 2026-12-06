@@ -364,3 +364,32 @@ def test_more_field_wide_phrases_conflict_with_picks_scope():
         bad = reason("horse_elo_before", 1500, claim=claim, comparison=Comparison(kind="highest", scope="picks"))
         _, report = check(f, pick_for(gamma, bad), pick_for(delta))
         assert_caught(report, "whole field")
+
+
+# --- Phase 4 review: the data behind a verified claim -------------------------------
+
+from app.llm.validate import data_for  # noqa: E402
+
+
+def test_data_for_returns_the_verified_data_value_not_the_cited_one():
+    f = people_facts()
+    alpha = f.ranking[0]
+    assert data_for(f, alpha, "jockey_win_rate", 20.0) == (0.20, None)  # cited as a percentage
+    assert data_for(f, alpha, "horse_elo_before", "1600") == (1600.0, None)
+    assert data_for(f, alpha, "going", "good") == (context()["going"], None)
+
+
+def test_data_for_names_the_filter_a_jockey_stat_came_from():
+    f = people_facts()
+    gamma = f.ranking[2]
+    assert data_for(f, gamma, "jockey_win_rate", 0.30) == (0.30, context()["surface"])
+
+
+def test_jockey_comparisons_only_use_the_variant_whose_value_was_cited():
+    f = people_facts()
+    gamma = f.ranking[2]
+    # J3 is highest only in the surface-filtered stats (0.30); citing the
+    # overall 0.05 and claiming "highest" must fail.
+    cited_overall = reason("jockey_win_rate", 0.05, comparison=Comparison(kind="highest"))
+    _, report = check(f, pick_for(gamma, cited_overall))
+    assert_caught(report, "not the highest jockey_win_rate")

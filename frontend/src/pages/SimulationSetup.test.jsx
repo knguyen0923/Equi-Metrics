@@ -19,6 +19,8 @@ vi.mock("../lib/api", () => ({
     searchHorses: vi.fn(),
     populateHorses: vi.fn(),
     runCustomSimulation: vi.fn(),
+    previewAvailable: vi.fn(),
+    generatePreview: vi.fn(),
   },
 }));
 
@@ -88,6 +90,7 @@ describe("SimulationSetup", () => {
     ]);
     api.getRaceContextOptions.mockResolvedValue(CONTEXT_OPTIONS);
     api.searchHorses.mockResolvedValue(HORSE_OPTIONS);
+    api.previewAvailable.mockResolvedValue({ enabled: false });
   });
 
   it("selecting a course auto-fills the region field", async () => {
@@ -277,6 +280,36 @@ describe("SimulationSetup", () => {
       profile_ids: [1, 2, 3, 4, 5],
     });
     expect(await screen.findByText("Coton Star (FR)")).toBeInTheDocument();
+  });
+
+  it("offers a paid user a race preview of exactly the field that was just run", async () => {
+    const user = userEvent.setup();
+    useAuth.mockReturnValue({ user: { email: "rider@example.com", tier: "paid" } });
+    api.previewAvailable.mockResolvedValue({ enabled: true });
+    api.runCustomSimulation.mockResolvedValue(RUN_RESPONSE);
+    api.generatePreview.mockResolvedValue({ status: "unavailable", picks: [], summary: "s", message: "No preview." });
+    renderPage();
+    await screen.findByText("Course");
+    await fillCompleteContext(user);
+
+    expect(screen.queryByRole("button", { name: /generate race preview/i })).not.toBeInTheDocument();
+
+    const horseInput = screen.getByPlaceholderText("Search horses by name to add to the field...");
+    for (const name of [
+      "Zephyr (AUS)",
+      "Desert Falcon (IRE)",
+      "Bailly's Comet (GB)",
+      "Silver Arrow (GB)",
+      "Midnight Runner (IRE)",
+    ]) {
+      await user.type(horseInput, name.slice(0, 3));
+      await user.click(await screen.findByText(name));
+    }
+    await user.click(screen.getByRole("button", { name: "Run Simulation" }));
+    await user.click(await screen.findByRole("button", { name: /generate race preview/i }));
+
+    expect(api.generatePreview).toHaveBeenCalledWith(api.runCustomSimulation.mock.calls[0][0]);
+    expect(await screen.findByText("No preview.")).toBeInTheDocument();
   });
 
   it("shows the API's error message if the run fails", async () => {

@@ -165,20 +165,39 @@ def _value_variants(facts: FieldFacts, row: dict, field_name: str) -> list:
     return [row.get(field_name)]
 
 
+def _matching_variants(facts: FieldFacts, row: dict, field_name: str, cited) -> list[int]:
+    """Indices of the data variants whose value matches the cited value."""
+    stats = facts.people_stats(_person(row, field_name)) if field_name in _PEOPLE_FIELDS else [{}]
+    values = _value_variants(facts, row, field_name)
+    return [k for k, (v, s) in enumerate(zip(values, stats)) if s is not None and _value_matches(field_name, cited, v)]
+
+
 def _check_value(facts: FieldFacts, row: dict, field_name: str, cited) -> str | None:
     horse = row["horse"]
+    if _matching_variants(facts, row, field_name, cited):
+        return None
     if field_name in _PEOPLE_FIELDS:
         person = _person(row, field_name)
-        variants = [v for v, stats in zip(_value_variants(facts, row, field_name), facts.people_stats(person)) if stats]
-        if not variants:
+        stats = facts.people_stats(person)
+        available = [v for v, s in zip(_value_variants(facts, row, field_name), stats) if s]
+        if not available:
             return f"{horse}: no {field_name} data for {person!r}"
-        if any(_value_matches(field_name, cited, v) for v in variants):
-            return None
-        return f"{horse}: {field_name} for {person} is {variants[0]!r} in the data, not {cited!r}"
+        return f"{horse}: {field_name} for {person} is {available[0]!r} in the data, not {cited!r}"
     actual = _value_variants(facts, row, field_name)[0]
-    if _value_matches(field_name, cited, actual):
-        return None
     return f"{horse}: {field_name} is {actual!r} in the data, not {cited!r}"
+
+
+def data_for(facts: FieldFacts, row: dict, field_name: str, cited) -> tuple:
+    """(data value, filter label) behind a verified claim, for display: the
+    real value rather than the LLM's copy of it (which may be a percentage or
+    a string), and for jockey/trainer stats the filter it came from, e.g.
+    the race's surface. The label is None for unfiltered data."""
+    matches = _matching_variants(facts, row, field_name, cited)
+    variant = matches[0] if matches else 0
+    value = _value_variants(facts, row, field_name)[variant]
+    surface, distance = facts.context.get("surface"), facts.context.get("distance_category")
+    labels = [None, surface, distance, f"{surface}, {distance}"]
+    return value, (labels[variant] if field_name in _PEOPLE_FIELDS else None)
 
 
 def _compare(horse: str, field_name: str, value, scope_values: list, comparison: Comparison) -> str | None:
@@ -198,13 +217,18 @@ def _compare(horse: str, field_name: str, value, scope_values: list, comparison:
     return None
 
 
-def _check_comparison(facts: FieldFacts, row: dict, field_name: str, comparison: Comparison, scope_rows: list[dict]) -> str | None:
-    """True if it holds in at least one consistent data variant (e.g. all
-    jockeys' stats filtered by this race's surface)."""
+def _check_comparison(
+    facts: FieldFacts, row: dict, field_name: str, comparison: Comparison, scope_rows: list[dict], cited
+) -> str | None:
+    """True if it holds in a consistent data variant (e.g. all jockeys' stats
+    filtered by this race's surface) whose value is the one cited, so a
+    claim can't cite the overall rate and borrow the surface ranking."""
     if field_name == "model_rank":
         return "model_rank is already a ranking; don't declare a comparison on it"
+    variants = list(range(_VARIANTS if field_name in _PEOPLE_FIELDS else 1))
+    variants = _matching_variants(facts, row, field_name, cited) or variants
     first_error = None
-    for variant in range(_VARIANTS if field_name in _PEOPLE_FIELDS else 1):
+    for variant in variants:
         value = _value_variants(facts, row, field_name)[variant]
         scope_values = [_value_variants(facts, r, field_name)[variant] for r in scope_rows]
         error = _compare(row["horse"], field_name, value, [v for v in scope_values if v is not None], comparison)
@@ -295,7 +319,7 @@ def validate_preview(preview: RacePreview, facts: FieldFacts) -> tuple[RacePrevi
                     if reason.comparison is not None:
                         scope_rows = facts.ranking if reason.comparison.scope == "field" else valid_rows
                         for problem in (
-                            _check_comparison(facts, row, reason.field, reason.comparison, scope_rows),
+                            _check_comparison(facts, row, reason.field, reason.comparison, scope_rows, reason.value),
                             _wording_matches(reason.claim, reason.comparison),
                         ):
                             if problem:

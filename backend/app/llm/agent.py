@@ -43,6 +43,8 @@ Workflow:
 Rules:
 - 1 to 3 picks, normally the model's top 3, with model_rank exactly as predict_field returned it.
 - Every reason cites one field name and that horse's value exactly as it appears in a tool result. Never invent values.
+- Give each pick at least one reason from its profile fields (e.g. horse_elo_before, pedigree_score, runner_or) or its
+  jockey/trainer stats. win_probability and model_rank only restate the model's output; they explain nothing on their own.
 - If a claim compares the horse with others (highest, lowest, best, top, more than, ranks 2nd...), set
   "comparison": {{"kind": "highest" | "lowest" | "rank", "scope": "field" | "picks", "rank": <int, only for kind "rank", 1 = highest>}}.
   To compare two picked horses (e.g. "why A above B"), pick both and use scope "picks".
@@ -98,8 +100,12 @@ def run_agent(
     question: str | None = None,
     max_steps: int = 8,
     execute_tool=execute,
+    time_budget_s: float | None = None,
+    clock=time.perf_counter,
 ) -> AgentResult:
-    started = time.perf_counter()
+    """time_budget_s bounds the whole run: no new LLM call starts after it
+    (one already in flight still runs to its own timeout)."""
+    started = clock()
     # Ground truth for the checks and the fallback. Also validates the
     # request before any LLM call: a bad field is the caller's error.
     try:
@@ -134,7 +140,7 @@ def run_agent(
             validation_retried=validation_retried,
             input_tokens=tokens[0],
             output_tokens=tokens[1],
-            latency_s=time.perf_counter() - started,
+            latency_s=clock() - started,
             first_report=first_report,
             first_preview=first_preview,
             final_report=final_report,
@@ -151,6 +157,8 @@ def run_agent(
         return finish("fallback", reason=reason)
 
     while steps < max_steps:
+        if time_budget_s is not None and clock() - started >= time_budget_s:
+            return give_up(f"time limit ({time_budget_s:.0f}s) reached")
         steps += 1
         try:
             response = client.chat(SYSTEM_PROMPT, messages, TOOL_SPECS)

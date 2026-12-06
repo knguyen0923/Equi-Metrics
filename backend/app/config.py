@@ -45,7 +45,22 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     bedrock_model_id: str = ""
     bedrock_region: str = "us-east-1"
-    llm_timeout_seconds: float = 60.0
+    # A cold local model can take over a minute to load and answer.
+    llm_timeout_seconds: float = 120.0
+    # Ollama's default 4096-token context silently truncates the agent's
+    # prompt (system prompt + tool results), so it's set explicitly.
+    ollama_num_ctx: int = 16384
+    ollama_num_predict: int = 1536
+    # Per-million-token prices used only to log an estimated cost per race
+    # preview. $0 by default (local Ollama); set them if a paid backend is
+    # ever switched on.
+    llm_price_input_per_mtok: float = 0.0
+    llm_price_output_per_mtok: float = 0.0
+    # Race previews run a sync agent in FastAPI's shared worker threads, so
+    # they're bounded in time and in how many run at once (a slow local model
+    # must not tie up the threads every other request needs).
+    llm_preview_time_budget_seconds: float = 180.0
+    llm_max_concurrent_previews: int = 2
 
     @field_validator("jwt_secret")
     @classmethod
