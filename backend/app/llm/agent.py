@@ -63,6 +63,7 @@ class AgentResult:
     output_tokens: int = 0
     latency_s: float = 0.0
     first_report: ValidationReport | None = None  # first validated answer: the "before"
+    first_preview: RacePreview | None = None  # that answer, names normalized (for audits)
     final_report: ValidationReport | None = None  # what is returned: the "after"
 
 
@@ -113,6 +114,7 @@ def run_agent(
     repaired = False
     facts = build_facts(expected["context"], expected["ranking"])
     first_report: ValidationReport | None = None
+    first_preview: RacePreview | None = None
     last_validated: tuple[RacePreview, ValidationReport] | None = None
     tokens = [0, 0]
     steps = 0
@@ -130,6 +132,7 @@ def run_agent(
             output_tokens=tokens[1],
             latency_s=time.perf_counter() - started,
             first_report=first_report,
+            first_preview=first_preview,
             final_report=final_report,
         )
 
@@ -204,7 +207,7 @@ def run_agent(
             else:
                 preview, report = validate_preview(parsed, facts)
                 if first_report is None:
-                    first_report = report
+                    first_report, first_preview = report, preview
                 if report.ok:
                     return finish("verified", preview=preview, final_report=report)
                 last_validated = (preview, report)
