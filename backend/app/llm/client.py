@@ -409,6 +409,8 @@ def build_client(settings) -> ResilientClient:
             model=settings.ollama_model,
             base_url=settings.ollama_base_url,
             timeout=settings.llm_timeout_seconds,
+            num_ctx=settings.ollama_num_ctx,
+            num_predict=settings.ollama_num_predict,
         )
     elif settings.llm_backend == "bedrock":
         if not settings.bedrock_model_id:
