@@ -186,3 +186,172 @@ one-hot encoding's dropped reference categories, not necessarily a bug.
   reported numbers) as a recurring check, not a one-time investigation —
   so a future retrain or feature change gets the same scrutiny the
   original 64.8%-vs-71% gap got.
+
+## LLM roadmap — Phase 0 baselines (2026-12-05)
+
+Measured with `backend/scripts/eval_ranker.py` over `app/ml/data/test_races.csv`:
+1,770 races, of which **1,417 have exactly one winner** (dead heats and
+winnerless races dropped, as in the notebook). NDCG@3 uses binary relevance
+(the winner), so it measures where the winner lands in the top 3.
+
+| Ranking | Races | Top-1 | NDCG@3 |
+|---|---|---|---|
+| XGBRanker (live inference path) | 1,417 | **76.5%** | 0.868 |
+| Market favorite (lowest `runner_sp_dec`) | 1,413 | **38.9%** | 0.599 |
+| Highest `runner_rpr` | 1,292 | 58.0% | 0.717 |
+| Highest `runner_tsr` | 1,261 | 54.1% | 0.700 |
+| Highest `runner_or` (official rating) | 1,310 | 21.8% | 0.398 |
+| XGBRanker, RPR/TSR masked (approximate) | 1,417 | 31.8% | 0.509 |
+
+Races are excluded from a single-column row only when no runner has a valid
+value (`<= 0` is this data's missing sentinel): 4 for the favorite, 107–156
+for the rating columns.
+
+### The RPR/TSR problem
+
+Picking the single highest `runner_rpr` wins 58.0% of races and the highest
+`runner_tsr` 54.1%, while the betting-market favorite wins 38.9%. A rating
+that beats the market by 15–20 points as a lone feature is almost certainly
+the performance rating *earned in that same race* — a post-race value — not
+a pre-race rating. XGBRanker uses `runner_rpr`, `runner_tsr`, `rpr_rank`,
+`tsr_rank` and the `*_missing` flags as features.
+
+The masked run is the evidence that this matters: with RPR/TSR hidden
+(ratings to the -1 sentinel, missing flags to 1, rating ranks to the field
+average), Top-1 falls from 76.5% to 31.8% — **below the 38.9% favorite**. The
+mask is approximate (the model never saw an all-missing field), so read it as
+indicative, not as the model's true no-leak accuracy. This also means the
+64.8% (notebook) and ~71% (earlier 100-race check) figures above were very
+likely inflated by the same leak, and the 76.5% here is on the full set.
+
+Provenance check (2026-12-05): the notebook never states what `runner_rpr` /
+`runner_tsr` are, and its leakage audit (section 6.3) only looks for
+`runner_time`, `race_winning_time_detail` and `runner_comment`, not the
+ratings. Its own lift table (section 5) shows rank-1 by RPR at 3.93x the
+base win rate and by TSR at 3.57x, versus 1.54x for official rating and
+1.11x for Elo. The raw source is `racingapidata.csv`, whose field
+documentation is not in this repo, so "post-race rating" is a strong
+inference from the numbers, not a documented fact. To close it out, check
+the data provider's field description for `rpr` / `tsr` on results records.
+Pedigree aggregates (`*_avg_rpr`) are built with `expanding().mean().shift(1)`
+so they only use earlier races and are not affected.
+
+Consequences for the roadmap:
+
+- RPR/TSR and their derivatives are **forbidden** on the LLM race card
+  (`app/llm/race_card.py`), along with `runner_position`, `winner` and
+  `runner_bsp`. A test requires every CSV column to be classified.
+- Phase 1's fair comparison needs a decision: compare the LLM against the
+  model as it is (leaky), against a retrained no-leak model, or both. The
+  honest headline is that any LLM without RPR/TSR should be read against the
+  38.9% favorite baseline, not against 76.5%.
+- Roadmap Phase 2/3 examples citing `runner_rpr` need a different example
+  field.
+- Custom races built in the app seed ratings from each horse's most recent
+  earlier appearance, so they are not leaking the same race's rating, but
+  the model was trained on same-race ratings, so its custom-race behavior is
+  worth a separate look.
+
+## LLM roadmap — Phase 1 benchmark: LLM ranking vs. XGBRanker (2026-12-06)
+
+Setup: `qwen3.5:9b` on local Ollama (temperature 0.7, 16k context), 300
+held-out races sampled with seed 42, 3 runs per configuration (run index is
+the sampling seed). The LLM sees the race card from `build_race_card`, so no
+RPR/TSR, result or BSP columns. It must return a JSON ranking that is an
+exact permutation of the runners, with one retry on a validation error.
+Raw rows: `backend/results/phase1.jsonl`. Reproduce the table with
+`python -m scripts.eval_llm_ranker report`.
+
+| Ranking | Top-1 | NDCG@3 | Invalid | Retried | Latency |
+|---|---|---|---|---|---|
+| Random guess (expected, mean field 8.4) | 14.7% | – | – | – | – |
+| Favorite (lowest `runner_sp_dec`) | 38.5% | 0.607 | – | – | – |
+| XGBRanker as-is (uses post-race RPR/TSR, not a fair opponent) | 75.3% | 0.861 | – | – | – |
+| XGBRanker, RPR/TSR masked (approximate) | 29.3% | 0.512 | – | – | – |
+| LLM zero-shot | 15.2% ± 0.2 | 0.331 ± 0.007 | 0.6% | 2.4% | 10.7 s |
+| LLM few-shot (3 example races) | 15.4% ± 0.2 | 0.329 ± 0.004 | 0.7% | 1.7% | 10.4 s |
+| LLM anonymized names | 16.1% ± 0.2 | 0.341 ± 0.005 | 0.7% | 1.2% | 10.3 s |
+
+± is the standard deviation across the 3 runs. 2,700 LLM calls in total,
+9.7M input / 141k output tokens, $0 (local).
+
+What the numbers show:
+
+- **Direct LLM ranking is no better than guessing.** 15–16% top-1 sits on
+  the 14.7% random-guess line and less than half the favorite baseline. The
+  favorite baseline is the honest comparison, since the LLM sees no RPR/TSR.
+  The LLM loses to the market by 23 points, and also to the masked
+  XGBRanker, which itself is below the favorite.
+- **Few-shot examples did not help.** Three worked example races changed
+  top-1 by 0.2 points, within noise.
+- **No sign the model recognizes famous horses.** Anonymized names scored
+  slightly higher, not lower. With 300 races, the standard error on a ~15%
+  top-1 is about 2 points, so the 0.9-point gap is noise. The run-to-run ±
+  is small because it only measures sampling randomness on the same races,
+  not race-to-race variation.
+- **Structured output was the part that worked.** Under 1% of races ended
+  invalid after one retry, and 1–2% needed the retry, so Pydantic
+  validation plus a single error-feedback retry is enough for a 9B local
+  model.
+- Caveat: this is one small local model with one prompt style. It shows
+  that a small LLM ranking from the card alone carries no signal here. It
+  does not show that no LLM could. That supports Phase 2's plan of having
+  the LLM call the real model as a tool instead of ranking by itself.
+
+## LLM roadmap — Phase 2: race analyst agent with model-as-tool (2026-12-06)
+
+What it is: `app/llm/agent.py` runs a hand-rolled tool-calling loop (native
+Ollama `tools` / Bedrock Converse `toolConfig`) over four validated tools in
+`app/llm/tools.py`: `predict_field` (the real XGBRanker), `get_race_card`,
+`horse_profile` and `jockey_trainer_stats`. It returns a `RacePreview` whose
+picks must carry the model's own `model_rank` and whose reasons each cite one
+data field. Tool errors go back to the LLM once; a tool failing again is
+disabled; a bad final answer gets one repair; anything else falls back to the
+bare model ranking with no LLM text. RPR/TSR stay banned from tools and
+citations (see Phase 0). 55 new tests, all with a scripted fake LLM, including
+valid previews for 25 random builder fields of 3 to 40 horses.
+
+Live eval: 30 seeded custom fields (5–12 random horses, random context),
+local `qwen3.5:9b`, one run each. Reproduce with
+`python -m scripts.eval_race_agent run` then `report`.
+
+| Metric | Result |
+|---|---|
+| Valid `RacePreview` | 30/30 (100%) |
+| Needed a repair / fell back | 0 / 0 |
+| Tool-call errors | 0 of 30 calls |
+| Steps per run | 2 every time (`predict_field`, then the answer) |
+| Picks = the model's top 3, in order | 30/30 |
+| Cited values matching tool data | 179/180 (99.4%) |
+| "Highest / best" claims that are true (rough heuristic) | 13/28 |
+| Latency p50 / p95 | 40.3 s / 45.0 s |
+| Tokens per run (in / out) | ~4,800 / ~490 |
+
+What the numbers show:
+
+- **The structure is solved.** Schema, model ranks and field names were right
+  every time, so the checks in `check_preview` never had to trigger a repair
+  on this model. The retry, repair and fallback paths are exercised by tests,
+  not by this run.
+- **The agent doesn't really explore.** It never called anything but
+  `predict_field`, so jockey/trainer stats and profiles went unused, and half
+  of all reasons (89/180) just restate the model's `win_probability`, which
+  explains the prediction with itself. A prompt that asks *why* a horse ranks
+  where it does, or a question-driven eval, is needed to exercise the other
+  tools.
+- **Correct numbers, wrong claims.** Only one cited value was wrong (a
+  `dam_win_rate` of 0.174 attributed to a horse whose value is 0.0, copied from
+  another runner). But of 28 superlative claims ("highest Elo in the field",
+  "strongest pedigree"), 15 were false: the value cited is real, the
+  comparison is not. A field/value check alone would pass all of them. This
+  is the concrete case for Phase 3: the validator has to check claims
+  (comparisons and ranks within the field), not just values. The superlative
+  count is a keyword heuristic over the claim text, so treat 15/28 as rough.
+- Caveat on explanations: XGBRanker leans on RPR/TSR, which the agent can't
+  cite, so even true reasons can underplay what drives a ranking.
+
+Review: one independent review of the branch before merge found 2 real bugs
+(context fields returned as `going` but only citable as `race_going`, which
+would have rejected valid answers; Bedrock rejecting an empty assistant turn
+during a repair) and 4 smaller loop/labelling issues. All fixed test-first.
+The eval above was re-run from scratch on the fixed code.

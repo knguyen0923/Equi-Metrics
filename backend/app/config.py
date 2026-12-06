@@ -35,6 +35,18 @@ class Settings(BaseSettings):
     stripe_checkout_success_url: str = ""
     stripe_checkout_cancel_url: str = ""
 
+    # LLM layer (see ROADMAP.md). Off by default: with llm_enabled false no
+    # route exposes it. "ollama" is the local dev/eval backend; "bedrock" is
+    # the hosted production backend and needs bedrock_model_id plus AWS
+    # credentials in the environment.
+    llm_enabled: bool = False
+    llm_backend: str = "ollama"
+    ollama_model: str = "qwen3.5:9b"
+    ollama_base_url: str = "http://localhost:11434"
+    bedrock_model_id: str = ""
+    bedrock_region: str = "us-east-1"
+    llm_timeout_seconds: float = 60.0
+
     @field_validator("jwt_secret")
     @classmethod
     def _jwt_secret_must_be_long_enough(cls, value: str) -> str:
