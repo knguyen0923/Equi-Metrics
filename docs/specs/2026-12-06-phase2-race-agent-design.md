@@ -48,7 +48,7 @@ Thin wrappers over `app/ml/registry.py` and `test_races.csv`, each with a Pydant
 
 Profile fields are the race card's runner columns minus `horse_elo_rank` and `horse_elo_vs_race_avg`, which describe the horse's *original* race and are stale in a custom field. NaN and the data's "no value" markers (`runner_or` / `runner_sp_dec` ≤ 0) become `null`.
 
-`CITABLE_FIELDS` = profile fields + race context columns + tool-computed fields (`model_rank`, `win_probability`, `jockey_rides`, `jockey_wins`, `jockey_win_rate`, `trainer_runs`, `trainer_wins`, `trainer_win_rate`). It is disjoint from `FORBIDDEN_COLUMNS` (tested).
+`CITABLE_FIELDS` = profile fields + the race context keys exactly as `predict_field` returns them (`course`, `going`, `race_class`, `region`, `surface`, `distance_category`) + tool-computed fields (`model_rank`, `win_probability`, `jockey_rides`, `jockey_wins`, `jockey_win_rate`, `trainer_runs`, `trainer_wins`, `trainer_win_rate`). It is disjoint from `FORBIDDEN_COLUMNS` (tested).
 
 `execute(name, arguments) -> dict` raises `ToolError` for an unknown tool, invalid arguments, or a `ValueError` from the registry (e.g. an unknown profile id). Tool specs are generated from the argument models with `$ref`s inlined.
 
@@ -68,14 +68,14 @@ RacePreview{ picks: [Pick] (1-3), summary: str }
 
 1. The first user message holds the question (default: who does the model favor and why), the context, and the field's profile ids with horse names, and instructs the LLM to call `predict_field` with exactly that context and those ids first, explain with tool results only, then reply with `RacePreview` JSON only.
 2. Each step is one `chat` call. Tool calls run in order; results go back as JSON.
-3. **Tool failures:** the error goes back to the LLM with a hint to fix the arguments (one retry). A tool that fails a second time in the run is disabled; later calls to it return a "disabled" error without running. If `predict_field` is disabled the agent falls back immediately.
+3. **Tool failures:** the error goes back to the LLM with a hint to fix the arguments (one retry). A tool that fails again in a later turn (after the LLM has seen its error) is disabled; two bad calls in the same turn count as one failure; later calls to it return a "disabled" error without running. If `predict_field` is disabled the agent falls back immediately.
 4. **Final answer** (a reply with no tool calls) is parsed with Phase 1's JSON extraction and checked:
    - `predict_field` must have succeeded for *this* field (same context and profile id set);
    - each pick's horse is in the field (an exact name, or the name without its country suffix when that is unambiguous; normalized to the full name), with no duplicates;
    - each `model_rank` equals the model's rank for that horse;
    - each reason's `field` is in `CITABLE_FIELDS` (a forbidden field gets a specific message).
-   Values are not checked here; that is Phase 3. On failure the errors go back once for a repair; a second failure falls back.
-5. **Fallback** (step limit, second invalid answer, `predict_field` disabled, or any `LLMError` from the client): no LLM text; the result carries the model's ranking (from the last matching `predict_field` call, or a direct call) and the reason.
+   Values are not checked here; that is Phase 3. On failure the errors go back once for a repair; a second failure falls back, as does a failure on the last step (no step left to repair).
+5. **Fallback** (step limit, second invalid answer, `predict_field` disabled, or an `LLMError` from the client, labelled "LLM unavailable" for transient/circuit-open errors and "LLM error" for permanent ones; the eval retries only the former on resume): no LLM text; the result carries the model's ranking (from the last matching `predict_field` call, or a direct call) and the reason.
 
 `AgentResult`: `status` (`"ok"` | `"fallback"`), `preview`, `model_ranking`, `fallback_reason`, `steps`, `tool_calls` (name, arguments, ok, error), `repaired`, token totals, `latency_s`.
 

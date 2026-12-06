@@ -135,3 +135,20 @@ def test_chat_without_tools_omits_tool_config_and_parses_tool_use():
 def test_chat_maps_throttling_to_transient():
     with pytest.raises(TransientLLMError):
         make(StubBedrock(error=client_error("ThrottlingException"))).chat("S", [{"role": "user", "content": "U"}], [])
+
+
+def test_chat_never_sends_an_empty_or_blank_assistant_message():
+    stub = StubBedrock({"output": {"message": {"content": [{"text": "ok"}]}}, "usage": {}})
+    messages = [
+        {"role": "user", "content": "U"},
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": "fix it"},
+        {"role": "assistant", "content": "\n\n"},
+        {"role": "user", "content": "again"},
+    ]
+    make(stub).chat("S", messages, [])
+    for message in stub.kwargs["messages"]:
+        assert message["content"], message
+        for block in message["content"]:
+            if "text" in block:
+                assert block["text"].strip(), message

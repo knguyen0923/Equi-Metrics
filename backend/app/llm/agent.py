@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field, ValidationError
 
-from app.llm.client import LLMError
+from app.llm.client import CircuitOpenError, LLMError, TransientLLMError
 from app.llm.race_card import _COUNTRY_SUFFIX, FORBIDDEN_COLUMNS
 from app.llm.ranking import _extract_json_object
 from app.llm.tools import CITABLE_FIELDS, TOOL_SPECS, ToolError, execute
@@ -157,7 +157,7 @@ def run_agent(
 
     messages: list[dict] = [{"role": "user", "content": _first_message(expected["context"], profile_ids, question or DEFAULT_QUESTION)}]
     log: list[dict] = []
-    failures: dict[str, int] = {}
+    failed_before: set[str] = set()  # tools that failed in an earlier turn
     disabled: set[str] = set()
     called_predict = False
     repaired = False
@@ -182,13 +182,16 @@ def run_agent(
         steps += 1
         try:
             response = client.chat(SYSTEM_PROMPT, messages, TOOL_SPECS)
-        except LLMError as exc:
+        except (TransientLLMError, CircuitOpenError) as exc:
             return finish("fallback", reason=f"LLM unavailable: {exc}")
+        except LLMError as exc:  # permanent: bad request, unsupported model, bad response
+            return finish("fallback", reason=f"LLM error: {exc}")
         tokens[0] += response.input_tokens
         tokens[1] += response.output_tokens
 
         if response.tool_calls:
             messages.append({"role": "assistant", "content": response.text, "tool_calls": list(response.tool_calls)})
+            failed_this_turn: set[str] = set()
             for call in response.tool_calls:
                 entry = {"name": call.name, "arguments": call.arguments, "ok": False, "error": None}
                 log.append(entry)
@@ -199,9 +202,12 @@ def run_agent(
                     try:
                         result = execute_tool(call.name, call.arguments)
                     except ToolError as exc:
-                        failures[call.name] = failures.get(call.name, 0) + 1
                         entry["error"] = str(exc)
-                        if failures[call.name] >= 2:
+                        failed_this_turn.add(call.name)
+                        # Disable only after the LLM has seen an earlier error
+                        # from this tool and retried: two bad calls in one turn
+                        # still count as the first failure.
+                        if call.name in failed_before:
                             disabled.add(call.name)
                             content = {"error": f"{exc}. {call.name} has failed twice and is now disabled."}
                         else:
@@ -218,6 +224,7 @@ def run_agent(
                 messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": json.dumps(content)})
                 if "predict_field" in disabled:
                     return finish("fallback", reason="predict_field failed twice")
+            failed_before |= failed_this_turn
             continue
 
         # A reply with no tool calls is the final answer.
@@ -229,6 +236,8 @@ def run_agent(
             return finish("ok", preview=preview)
         if repaired:
             return finish("fallback", reason="invalid final answer after repair: " + "; ".join(errors))
+        if steps >= max_steps:  # no step left to ask for a repair
+            return finish("fallback", reason=f"invalid final answer at step limit ({max_steps}): " + "; ".join(errors))
         repaired = True
         messages.append({"role": "assistant", "content": response.text})
         messages.append(

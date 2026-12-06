@@ -366,7 +366,13 @@ class BedrockClient:
                 else:
                     wire.append({"role": "user", "content": [block]})
             elif m["role"] == "assistant":
-                content = [{"text": m["content"]}] if m.get("content") else []
+                # Converse rejects empty content and blank text blocks; an
+                # empty reply still has to stay in the history so the next
+                # user turn (e.g. a repair request) alternates correctly.
+                text = (m.get("content") or "").strip()
+                content = [{"text": text}] if text else []
+                if not content and not m.get("tool_calls"):
+                    content = [{"text": "(empty reply)"}]
                 content += [
                     {"toolUse": {"toolUseId": c.id, "name": c.name, "input": c.arguments}} for c in m.get("tool_calls") or []
                 ]

@@ -256,3 +256,36 @@ def test_agent_produces_a_valid_preview_for_any_builder_field():
         result, _ = run(script, context=context, profile_ids=profile_ids)
         assert result.status == "ok", (context, len(profile_ids), result.fallback_reason)
         assert len(result.preview.picks) == 3
+
+
+# --- review fixes ----------------------------------------------------------------
+
+
+def test_two_bad_calls_in_one_turn_do_not_disable_the_tool_before_the_llm_sees_the_error():
+    bad = predict_call(course="Nowhere Park")
+    result, _ = run([[bad, ToolCall("c1", "predict_field", bad.arguments)], predict_call("c2"), answer_from_last_tool_result])
+    assert result.status == "ok"
+    assert [c["ok"] for c in result.tool_calls] == [False, False, True]
+
+
+def test_an_invalid_answer_on_the_last_step_is_not_counted_as_a_repair():
+    result, _ = run([predict_call(), "not json"], max_steps=2)
+    assert result.status == "fallback" and result.repaired is False
+    assert "invalid final answer" in result.fallback_reason and "step limit" in result.fallback_reason
+
+
+def test_permanent_llm_errors_are_not_labelled_unavailable():
+    from app.llm.client import LLMError
+
+    result, _ = run([LLMError("model does not support tools")])
+    assert result.status == "fallback"
+    assert result.fallback_reason.startswith("LLM error") and "unavailable" not in result.fallback_reason
+    result, _ = run([TransientLLMError("timeout")])
+    assert result.fallback_reason.startswith("LLM unavailable")
+
+
+def test_a_reason_citing_the_going_from_predict_field_is_accepted():
+    ranking = ranking_for(ctx(), ids())
+    good = preview(pick(ranking[0]["horse"], 1, field="going", value=ctx()["going"]))
+    _, errors = check_preview(good, ranking)
+    assert errors == []

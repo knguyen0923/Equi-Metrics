@@ -113,3 +113,12 @@ def test_summarize():
     assert (s["latency_p50"], s["latency_p95"]) == (20, 40)
     assert s["value_match_rate"] == 3 / 4
     assert s["picks_are_top_rate"] == 1.0
+
+
+def test_permanent_llm_errors_count_as_done(tmp_path):
+    from app.llm.client import LLMError
+
+    out = tmp_path / "r.jsonl"
+    fields = sample_fields(1, seed=1)
+    run_all(FakeLLMClient([LLMError("model does not support tools")]), fields, out, log=lambda m: None)
+    assert done_ids(out) == {fields[0][0]}

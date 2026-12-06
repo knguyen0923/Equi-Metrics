@@ -179,3 +179,16 @@ def test_tool_specs_cover_every_tool_without_refs():
         assert spec.parameters["type"] == "object" and spec.description
     predict = TOOL_SPECS[0].parameters
     assert predict["properties"]["context"]["properties"]["course"]["type"] == "string"
+
+
+def test_every_value_predict_field_returns_is_citable_under_its_own_key():
+    out = execute("predict_field", {"context": context(), "profile_ids": profile_ids(3)})
+    keys = set(out["context"]) | (set(out["ranking"][0]) - {"horse", "profile_id"})
+    assert keys <= CITABLE_FIELDS, keys - CITABLE_FIELDS
+
+
+def test_get_race_card_text_names_no_forbidden_column():
+    df = registry.races_frame()
+    for key in df["race_key"].drop_duplicates().head(20):
+        card = execute("get_race_card", {"race_key": key})["card"]
+        assert not any(column in card for column in FORBIDDEN_COLUMNS)

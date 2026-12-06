@@ -5,7 +5,7 @@ Every tool validates its arguments with a Pydantic model (extra keys
 forbidden) and raises ToolError with a readable message on bad input, so the
 agent can hand the error back to the LLM to fix. Outputs only ever contain
 race-card-allowed columns: RPR/TSR and the other FORBIDDEN_COLUMNS never
-leave this module (a test checks every tool's output).
+leave this module (tests check every tool's output, including the card text).
 """
 
 import difflib
@@ -27,7 +27,9 @@ class ToolError(Exception):
 # horse_elo_rank / horse_elo_vs_race_avg describe the horse's *original*
 # race, so they would be stale (and misleading) in a custom field.
 PROFILE_FIELDS = tuple(c for c in RUNNER_COLUMNS if c not in {"horse_elo_rank", "horse_elo_vs_race_avg"})
-CONTEXT_FIELDS = ("race_course", "race_going", "race_class", "race_region", "race_surface", "distance_category")
+# Named as predict_field returns them (its "context" keys), so a reason can
+# cite exactly the key it read.
+CONTEXT_FIELDS = ("course", "going", "race_class", "region", "surface", "distance_category")
 COMPUTED_FIELDS = (
     "model_rank",
     "win_probability",
