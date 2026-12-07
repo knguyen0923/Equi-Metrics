@@ -53,6 +53,8 @@ def _norm(value):
         return int(value)
     if isinstance(value, Decimal):
         return float(value)
+    if isinstance(value, datetime) and value.time() == datetime.min.time():
+        return value.date().isoformat()  # date_trunc returns midnight datetimes
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, str):
@@ -67,7 +69,7 @@ def _value_matches(ref, gen, scale: int) -> bool:
         return scale == 1 and str(ref) == str(gen)
     if isinstance(ref, int):
         return scale == 1 and gen == ref
-    return abs(gen / scale - ref) <= max(0.005, 0.001 * abs(ref))
+    return abs(gen / scale - ref) <= max(0.005, 0.0002 * abs(ref))
 
 
 def _scales(column: list) -> tuple[int, ...]:
@@ -104,22 +106,31 @@ def results_match(reference: list[tuple], generated: list[tuple], max_assignment
     for assignment in itertools.islice(itertools.product(*candidates), max_assignments):
         if len({k for k, _ in assignment}) < width:
             continue
-        unused = list(range(len(gen)))
-        for ref_row in ref:
-            hit = next(
-                (
-                    i
-                    for i in unused
-                    if all(_value_matches(ref_row[j], gen[i][k], s) for j, (k, s) in enumerate(assignment))
-                ),
-                None,
-            )
-            if hit is None:
-                break
-            unused.remove(hit)
-        else:
+        edges = [
+            [i for i, g in enumerate(gen) if all(_value_matches(r[j], g[k], s) for j, (k, s) in enumerate(assignment))]
+            for r in ref
+        ]
+        if _perfect_matching(edges, len(gen)):
             return True
     return False
+
+
+def _perfect_matching(edges: list[list[int]], n_right: int) -> bool:
+    """Can every reference row be paired with a distinct generated row?
+    (Kuhn's augmenting paths; results are at most a few hundred rows.)"""
+    owner = [-1] * n_right
+
+    def augment(left: int, seen: set[int]) -> bool:
+        for right in edges[left]:
+            if right in seen:
+                continue
+            seen.add(right)
+            if owner[right] == -1 or augment(owner[right], seen):
+                owner[right] = left
+                return True
+        return False
+
+    return all(augment(left, set()) for left in range(len(edges)))
 
 
 def reference_results(conn, question: dict) -> list[list[tuple]]:
@@ -142,10 +153,36 @@ def _would_run(sql: str) -> bool:
         scratch.close()
 
 
-def done_ids(out: Path) -> set[tuple[str, int]]:
+def read_records(out: Path) -> list[dict]:
+    """Records from a JSONL file, skipping a half-written last line."""
     if not out.exists():
-        return set()
-    return {(r["id"], r["run"]) for r in map(json.loads, out.read_text().splitlines()) if r}
+        return []
+    records = []
+    for line in out.read_text().splitlines():
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return records
+
+
+def done_ids(out: Path) -> set[tuple[str, int]]:
+    return {(r["id"], r["run"]) for r in read_records(out)}
+
+
+def rescore(records: list[dict], questions: dict[str, dict], conn) -> list[dict]:
+    """Recompute correctness by re-running each answered record's final SQL
+    against the current references and matching rules."""
+    rescored = []
+    for record in records:
+        record = dict(record)
+        q = questions[record["id"]]
+        if q["kind"] == "answerable" and record["status"] == "answered":
+            rows = run_query(conn, record["sql"], max_rows=200).rows
+            record["correct"] = any(results_match(ref, rows) for ref in reference_results(conn, q))
+            record["correct_first"] = record["correct"] and len(record["attempts"]) == 1
+        rescored.append(record)
+    return rescored
 
 
 def evaluate(client, conn, question: dict, run: int, tables) -> dict:
@@ -302,6 +339,9 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, default=Path("results/phase5.jsonl"))
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--model", default="qwen3.5:9b")
+    parser.add_argument(
+        "--rescore", action="store_true", help="re-run stored SQL against the current references before reporting"
+    )
     args = parser.parse_args(argv)
     conn = open_database()
     if args.command == "run":
@@ -320,7 +360,9 @@ def main(argv=None) -> int:
             )
 
         run_all(client_for_run, conn, load_questions(), args.out, runs=args.runs)
-    records = [json.loads(line) for line in args.out.read_text().splitlines() if line]
+    records = read_records(args.out)
+    if args.rescore:
+        records = rescore(records, {q["id"]: q for q in load_questions()}, conn)
     print(format_report(summarize(records), planted_caught(schema(conn))))
     return 0
 

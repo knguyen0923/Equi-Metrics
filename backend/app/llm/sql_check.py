@@ -30,6 +30,24 @@ _FORBIDDEN = tuple(
     if hasattr(exp, name)
 )
 
+# Functions that read files, run SQL strings, expose the system or generate
+# unbounded data. DuckDB's locked configuration blocks file access anyway;
+# these stop unchecked SQL (query('...')), metadata reads, and range() /
+# generate_series(), whose huge lists neither the timeout nor the memory
+# limit can stop (questions about 16k runners never need them).
+_DENIED_PREFIXES = ("read_", "duckdb_", "pragma_", "parquet_", "sniff_", "iceberg_", "delta_")
+_DENIED_FUNCTIONS = {
+    "glob", "query", "query_table", "getenv", "current_setting", "which_secret",
+    "load_aws_credentials", "sql_auto_complete", "test_all_types", "range", "generate_series",
+}
+
+
+def _function_name(node: exp.Expression) -> str:
+    if isinstance(node, exp.Anonymous):
+        return _lower(node.name)
+    return _lower(node.sql_name())
+
+
 # Hand-written bad queries; every one must be caught (tests and the eval's
 # planted-error metric).
 PLANTED_INVALID: list[tuple[str, str]] = [
@@ -60,6 +78,12 @@ PLANTED_INVALID: list[tuple[str, str]] = [
     ("load extension", "LOAD httpfs"),
     ("describe", "DESCRIBE runners"),
     ("not SQL", "Here is the query you asked for."),
+    ("lateral file read", "SELECT * FROM runners, LATERAL read_csv('x')"),
+    ("lateral unchecked SQL", "SELECT * FROM (SELECT 1) t, LATERAL query('SELECT sql FROM sqlite_master') q"),
+    ("unchecked SQL in a subquery", "SELECT runner_horse FROM runners WHERE runner_horse IN (SELECT * FROM query('SELECT 1'))"),
+    ("system setting", "SELECT current_setting('memory_limit')"),
+    ("unbounded generator", "SELECT len(range(3000000000))"),
+    ("unbounded table generator", "SELECT COUNT(*) FROM generate_series(1, 100000000000)"),
 ]
 
 
@@ -97,6 +121,12 @@ def check_sql(sql: str, schema: dict[str, dict[str, str]]) -> list[str]:
 
     tables = {_lower(t): {_lower(c) for c in cols} for t, cols in schema.items()}
     problems: list[str] = []
+    if any(isinstance(node, exp.Lateral) for node in tree.walk()):
+        problems.append("LATERAL isn't allowed; query the runners table directly.")
+    for node in tree.find_all(exp.Func):
+        name = _function_name(node)
+        if name.startswith(_DENIED_PREFIXES) or name in _DENIED_FUNCTIONS:
+            problems.append(f"The function {name}() isn't allowed; query the runners table.")
 
     cte_names = {_lower(cte.alias) for cte in tree.find_all(exp.CTE)}
     relation_names = set(cte_names)  # names a column may be qualified with

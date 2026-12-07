@@ -34,6 +34,10 @@ class QueryResult:
 def open_database(csv_path: Path = TEST_RACES_CSV) -> duckdb.DuckDBPyConnection:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE TABLE runners AS SELECT * FROM read_csv_auto(?)", [str(csv_path)])
+    # A memory cap for large joins and sorts. It does not cover everything:
+    # range() lists, for one, are not counted, and conn.interrupt() can't stop
+    # a long scalar function either, so sql_check.py denies those functions.
+    conn.execute("SET memory_limit = '1GB'")
     conn.execute("SET enable_external_access = false")
     conn.execute("SET lock_configuration = true")
     return conn
@@ -54,8 +58,13 @@ def schema(conn: duckdb.DuckDBPyConnection) -> dict[str, dict[str, str]]:
 def run_query(
     conn: duckdb.DuckDBPyConnection, sql: str, max_rows: int = 200, timeout_s: float = 10.0
 ) -> QueryResult:
-    """Run one (already checked) query, interrupting it after timeout_s and
-    returning at most max_rows rows."""
+    """Run one (already checked) query, interrupting it after timeout_s
+    (best effort: a long-running scalar function ignores the interrupt) and returning at most max_rows
+    rows."""
+    # check_sql already allows one statement; this is a second guard, since
+    # DuckDB's execute() would run every statement in the string.
+    if len(conn.extract_statements(sql)) != 1:
+        raise duckdb.InvalidInputException("Only one statement may be run at a time.")
     timer = threading.Timer(timeout_s, conn.interrupt)
     timer.start()
     try:

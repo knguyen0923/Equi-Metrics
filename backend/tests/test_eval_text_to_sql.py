@@ -52,6 +52,9 @@ def test_counts_are_exact_but_rates_allow_rounding():
     assert not results_match([(0.40906,)], [(0.4,)])
     assert results_match([(1527.3456,)], [(1527.35,)])
     assert not results_match([(1527.3456,)], [(1525.0,)])
+    # Elo-scale values must be close enough to tell 1498.03 from 1498.68.
+    assert not results_match([(1498.03,), (1498.68,)], [(1498.6,), (1498.6,)])
+    assert results_match([(1498.03,), (1498.68,)], [(1498.0,), (1498.7,)])
 
 
 def test_rates_may_be_given_as_percentages():
@@ -63,6 +66,17 @@ def test_rates_may_be_given_as_percentages():
 def test_text_ignores_case_and_surrounding_space_and_dates_compare_as_text():
     assert results_match([("Zac Purton",)], [(" zac purton ",)])
     assert results_match([(date(2026, 4, 1), 3)], [("2026-04-01", 3)])
+
+
+def test_rows_without_a_text_key_are_paired_optimally():
+    assert results_match([(0.130,), (0.122,)], [(0.126,), (0.134,)])
+    assert results_match([(0.130, 5), (0.122, 5)], [(0.126, 5), (0.134, 5)])
+
+
+def test_a_midnight_datetime_matches_a_date():
+    from datetime import datetime
+
+    assert results_match([(date(2026, 4, 1), 3)], [(datetime(2026, 4, 1), 3)])
 
 
 def test_empty_and_null_results():
@@ -98,6 +112,24 @@ def test_each_reference_matches_itself_but_not_another_question(conn):
     assert results_match(results["a04"], results["a04"])
     assert not results_match(results["a04"], results["a05"])
     assert not results_match(results["a01"], results["a10"])
+
+
+def test_done_ids_ignores_a_half_written_last_line(tmp_path):
+    from scripts.eval_text_to_sql import done_ids
+
+    out = tmp_path / "x.jsonl"
+    out.write_text(json.dumps({"id": "a01", "run": 0}) + "\n" + '{"id": "a0')
+    assert done_ids(out) == {("a01", 0)}
+
+
+def test_rescore_recomputes_correctness_from_the_stored_sql(conn):
+    from scripts.eval_text_to_sql import rescore
+
+    q = {"id": "a01", "kind": "answerable", "question": "q", "sql": "SELECT COUNT(DISTINCT race_key) FROM runners"}
+    record = {"id": "a01", "kind": "answerable", "status": "answered", "correct": False, "correct_first": False,
+              "sql": "SELECT COUNT(DISTINCT race_key) AS n FROM runners", "attempts": [{"sql": "x"}]}
+    fixed = rescore([record], {"a01": q}, conn)[0]
+    assert fixed["correct"] and fixed["correct_first"]
 
 
 # --- run and summary --------------------------------------------------------------

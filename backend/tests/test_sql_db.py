@@ -39,6 +39,18 @@ def test_external_access_is_blocked_at_the_database_level(conn, sql):
         conn.execute(sql)
 
 
+def test_run_query_refuses_stacked_statements(conn):
+    with pytest.raises(duckdb.Error):
+        run_query(conn, "SELECT 1; CREATE TABLE pwn AS SELECT 1")
+    assert "pwn" not in {t for (t,) in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+
+
+def test_memory_limit_is_set_and_locked(conn):
+    assert conn.execute("SELECT current_setting('memory_limit')").fetchone()[0] == "953.6 MiB"
+    with pytest.raises(duckdb.Error):
+        conn.execute("SET memory_limit = '100GB'")
+
+
 def test_rows_are_capped(conn):
     result = run_query(conn, "SELECT runner_horse FROM runners", max_rows=10)
     assert result.columns == ["runner_horse"] and len(result.rows) == 10 and result.truncated

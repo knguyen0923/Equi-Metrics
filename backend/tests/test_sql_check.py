@@ -57,6 +57,28 @@ def test_an_alias_cannot_vouch_for_its_own_column(tables):
     assert check_sql("SELECT runner_age AS age FROM runners ORDER BY age", tables) == []
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM runners, LATERAL read_csv('x')",
+        "SELECT * FROM runners CROSS JOIN LATERAL read_text('/etc/passwd')",
+        "SELECT * FROM (SELECT 1) t, LATERAL query('SELECT sql FROM sqlite_master') q",
+        "SELECT * FROM runners, LATERAL duckdb_settings()",
+        "SELECT runner_horse FROM runners WHERE runner_horse IN (SELECT * FROM query('SELECT 1'))",
+        "SELECT current_setting('memory_limit')",
+        "SELECT getenv('HOME')",
+    ],
+)
+def test_lateral_and_system_functions_are_caught(sql, tables):
+    assert check_sql(sql, tables)
+
+
+def test_ordinary_functions_still_pass(tables):
+    sql = "SELECT runner_trainer, ROUND(AVG(winner), 3), STRFTIME(race_date, '%Y-%m') FROM runners GROUP BY ALL"
+    assert check_sql(sql, tables) == []
+    assert check_sql("SELECT u.n FROM runners, UNNEST([1, 2]) AS u(n)", tables) == []
+
+
 def test_unknown_qualifier_is_caught(tables):
     assert check_sql("SELECT x.runner_horse FROM runners r", tables)
 

@@ -17,7 +17,7 @@ import duckdb
 from app.llm.client import LLMClient
 from app.llm.ranking import _extract_json_object
 from app.llm.sql_check import check_sql
-from app.llm.sql_db import QueryTimeout, TEST_RACES_CSV, run_query, schema as read_schema
+from app.llm.sql_db import TEST_RACES_CSV, run_query, schema as read_schema
 
 # One line per column of test_races.csv; the prompt pairs these with the
 # types DuckDB reports.
@@ -44,7 +44,7 @@ COLUMN_NOTES = {
     "race_dist_meters": "race distance in metres",
     "distance_category": "'Sprint', 'Mile', 'Medium' or 'Long'",
     "winner": "1 if the runner won, else 0",
-    "race_race_id": "race id",
+    "race_race_id": "source race id (use race_key to count races)",
     "sire_win_rate": "win rate of the sire's offspring (0-1)",
     "sire_avg_rpr": "average RPR of the sire's offspring",
     "sire_avg_tsr": "average TSR of the sire's offspring",
@@ -60,7 +60,7 @@ COLUMN_NOTES = {
     "pedigree_score": "combined pedigree score",
     "race_date": "race date (2026-03-21 to 2026-05-26)",
     "horse_elo_before": "horse's Elo rating going into the race",
-    "horse_elo_rank": "rank of the horse's Elo within its race (1 = highest)",
+    "horse_elo_rank": "rank of the horse's Elo within its race (1 = highest; tied horses share a rank)",
     "horse_elo_vs_race_avg": "horse's Elo minus the race's average Elo",
     "elo_bucket": "Elo band, e.g. '(1500, 1600]'",
     "pedigree_quartile": "'Q1' to 'Q4'",
@@ -71,7 +71,7 @@ COLUMN_NOTES = {
     "rpr_missing": "1 if RPR is missing",
     "tsr_missing": "1 if TSR is missing",
     "or_missing": "1 if official rating is missing",
-    "race_key": "unique race identifier; one race = one race_key",
+    "race_key": "the race identifier used throughout this project (what 'a race' means here)",
 }
 
 _VALUES = {
@@ -105,10 +105,11 @@ Values:
 {values}
 
 Conventions:
-- A race is one race_key. "Wins" = SUM(winner); "runs" or "rides" = COUNT(*); win rate = AVG(winner) or SUM(winner) / COUNT(*).
+- A race is one race_key: count races with COUNT(DISTINCT race_key), never COUNT(*), which counts runners. "Wins" = SUM(winner); "runs" or "rides" = COUNT(*); win rate = AVG(winner) or SUM(winner) / COUNT(*).
 - Text values use single quotes and match exactly, e.g. race_surface = 'Turf'.
 - For "most" or "best" questions, order by the measure and LIMIT the result; when ranking win rates, require a sensible minimum number of runs only if the question asks for it.
 - Use only the columns above. Only SELECT queries are allowed.
+- If the question needs information that no column holds, refuse. Don't answer with a different column as a stand-in.
 
 Reply with JSON only, no prose:
 {{"sql": "<one SELECT query>"}}
@@ -192,8 +193,8 @@ def ask(client: LLMClient, conn: duckdb.DuckDBPyConnection, question: str, schem
             if not attempt.check_errors:
                 try:
                     query = run_query(conn, attempt.sql)
-                except (duckdb.Error, QueryTimeout) as exc:
-                    attempt.run_error = str(exc).splitlines()[0]
+                except Exception as exc:  # duckdb.Error, QueryTimeout, or e.g. OverflowError while fetching
+                    attempt.run_error = (str(exc).splitlines() or [type(exc).__name__])[0]
                 else:
                     result.status, result.sql = "answered", attempt.sql
                     result.columns, result.rows, result.truncated = query.columns, query.rows, query.truncated

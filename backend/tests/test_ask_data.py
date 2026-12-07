@@ -109,3 +109,13 @@ def test_cli_formats_answers_and_refusals(conn):
     assert "showing 20 rows" in text
     refused = ask(FakeLLMClient([json.dumps({"refuse": "No prize money in the data."})]), conn, "q")
     assert format_result(refused) == "Refused: No prize money in the data."
+
+
+def test_unexpected_errors_while_fetching_count_as_run_errors(conn, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OverflowError("interval out of range")
+
+    monkeypatch.setattr("app.llm.ask_data.run_query", boom)
+    result = ask(FakeLLMClient([sql(COUNT), sql(COUNT)]), conn, "q")
+    assert result.status == "refused" and result.reason == "invalid"
+    assert "interval out of range" in result.attempts[0].run_error
