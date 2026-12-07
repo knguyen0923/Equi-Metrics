@@ -19,11 +19,34 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+// Errors thrown by request() carry the HTTP status (undefined when the
+// server was never reached), so callers can tell "not logged in" from "the
+// server is waking up".
+function apiError(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+// FastAPI's own errors have a string `detail`; its 422 validation errors
+// have a list of {loc, msg}; slowapi's 429s use `error`.
+function errorMessage(data, fallback) {
+  if (typeof data?.detail === "string") return data.detail;
+  if (Array.isArray(data?.detail) && data.detail.length) {
+    return data.detail.map((d) => (d.msg || "").replace(/^Value error, /, "")).filter(Boolean).join(" ") || fallback;
+  }
+  return data?.error || fallback;
+}
+
 // auth: true attaches the JWT (if one exists) as an Authorization header,
 // and treats a 401 response as "session expired" — clearing the stored
 // token and bouncing to /login instead of leaving the app in a broken state.
-async function request(path, { method = "GET", body, auth = false } = {}) {
-  const headers = { "Content-Type": "application/json" };
+// redirectOn401: false skips the bounce (used by the session check on page
+// load, which should just show the page logged out).
+async function request(path, { method = "GET", body, auth = false, redirectOn401 = true } = {}) {
+  // Only requests with a body declare JSON: a GET with a Content-Type
+  // header triggers an extra CORS preflight on every call.
+  const headers = body ? { "Content-Type": "application/json" } : {};
   if (auth) {
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -42,27 +65,25 @@ async function request(path, { method = "GET", body, auth = false } = {}) {
     // CORS rejection. Without this, the raw browser error ("Failed to
     // fetch") surfaces directly in the UI instead of something a user can
     // actually act on.
-    throw new Error("Couldn't reach the server. Check your connection and try again.");
+    throw apiError("Couldn't reach the server. Check your connection and try again.", undefined);
   }
 
-  if (response.status === 401 && auth) {
+  if (response.status === 401 && auth && redirectOn401) {
     clearToken();
-    window.location.assign("/login");
-    throw new Error("Session expired");
+    window.location.assign("/login?expired=1");
+    throw apiError("Session expired", 401);
   }
 
   if (!response.ok) {
-    // FastAPI error responses are JSON with a `detail` field; fall back to
-    // a generic message if the body isn't JSON (e.g. a 502 from the host).
+    // Fall back to a generic message if the body isn't JSON (e.g. a 502
+    // from the host).
     let detail = "Something went wrong. Please try again.";
     try {
-      const data = await response.json();
-      // slowapi's 429s use `error` instead of FastAPI's `detail`.
-      detail = data.detail || data.error || detail;
+      detail = errorMessage(await response.json(), detail);
     } catch {
       // response had no JSON body
     }
-    throw new Error(detail);
+    throw apiError(detail, response.status);
   }
 
   // 204 No Content responses (reset-password, change-password) have no
@@ -76,7 +97,7 @@ async function request(path, { method = "GET", body, auth = false } = {}) {
 export const api = {
   signup: (email, password) => request("/auth/signup", { method: "POST", body: { email, password } }),
   login: (email, password) => request("/auth/login", { method: "POST", body: { email, password } }),
-  me: () => request("/auth/me", { auth: true }),
+  me: () => request("/auth/me", { auth: true, redirectOn401: false }),
   forgotPassword: (email) => request("/auth/forgot-password", { method: "POST", body: { email } }),
   resetPassword: (token, newPassword) =>
     request("/auth/reset-password", { method: "POST", body: { token, new_password: newPassword } }),
@@ -86,9 +107,8 @@ export const api = {
       auth: true,
       body: { current_password: currentPassword, new_password: newPassword },
     }),
-  // auth: true here attaches a token if one exists, but the backend allows
-  // this call without one too — it just won't be saved to history.
-  getHistory: () => request("/simulations/history", { auth: true }),
+  getHistory: ({ skip = 0, limit = 20 } = {}) =>
+    request(`/simulations/history?skip=${skip}&limit=${limit}`, { auth: true }),
   getHistoryDetail: (id) => request(`/simulations/history/${id}`, { auth: true }),
   getStats: () => request("/simulations/stats"),
   // Custom race builder: real horses + the race-context categories the
@@ -108,6 +128,9 @@ export const api = {
     if (raceClass) params.set("race_class", raceClass);
     return request(`/simulations/horses?${params.toString()}`);
   },
+  // auth: true here attaches a token if one exists, but the backend allows
+  // this call without one too — it just won't be saved to history (the
+  // response's `saved` says which).
   runCustomSimulation: (payload) => request("/simulations/custom-run", { method: "POST", auth: true, body: payload }),
   // Race preview (paid tier; off unless the backend sets LLM_ENABLED).
   previewAvailable: () => request("/simulations/preview/available"),

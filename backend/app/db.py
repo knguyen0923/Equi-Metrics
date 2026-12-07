@@ -14,7 +14,11 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-client: AsyncMongoClient = AsyncMongoClient(settings.mongodb_uri)
+# tz_aware=True: datetimes come back as timezone-aware UTC, matching the
+# aware datetime.now(timezone.utc) values the code compares them with (a
+# naive one made every password reset a TypeError) and serialising with an
+# offset so browsers don't read them as local time.
+client: AsyncMongoClient = AsyncMongoClient(settings.mongodb_uri, tz_aware=True)
 db = client[settings.mongodb_db_name]
 
 # Raw collection handles. Routers/dependencies reach these only through the
@@ -50,10 +54,15 @@ async def init_indexes() -> None:
     Wrapped in try/except so a slow or unreachable MongoDB Atlas cluster
     can't prevent the app (and its /health check) from starting up.
     """
-    try:
-        await users_collection.create_index("email", unique=True)
-        await users_collection.create_index("reset_token_hash", sparse=True)
-        await users_collection.create_index("stripe_customer_id", unique=True, sparse=True)
-        await simulations_collection.create_index([("user_id", 1), ("created_at", -1)])
-    except Exception as exc:  # best-effort at boot; don't block startup on a slow/unreachable Atlas cluster
-        logger.warning("Index creation skipped: %s", exc)
+    indexes = [
+        (users_collection, ("email",), {"unique": True}),
+        (users_collection, ("reset_token_hash",), {"sparse": True}),
+        (users_collection, ("stripe_customer_id",), {"unique": True, "sparse": True}),
+        (simulations_collection, ([("user_id", 1), ("created_at", -1), ("_id", -1)],), {}),
+    ]
+    # Each index on its own, so one failure doesn't skip the rest.
+    for collection, args, kwargs in indexes:
+        try:
+            await collection.create_index(*args, **kwargs)
+        except Exception as exc:  # best-effort at boot; don't block startup on a slow/unreachable Atlas cluster
+            logger.warning("Index creation skipped: %s", exc)

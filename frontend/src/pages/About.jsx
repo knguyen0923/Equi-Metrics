@@ -190,8 +190,8 @@ export default function About() {
               ))}
             </div>
             <p style={{ marginTop: '12px' }}>
-              Current accuracy figures for every model live on the <strong>Advanced Statistics</strong> table
-              on the simulation page, so they never drift out of sync with what's actually running.
+              Current accuracy figures for the ranking models live in the <strong>Advanced Statistics</strong> table
+              on the Home page, so they never drift out of sync with what's actually running.
             </p>
 
             <p style={{ marginTop: '28px' }}>

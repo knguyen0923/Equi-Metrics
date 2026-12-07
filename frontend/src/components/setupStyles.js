@@ -59,6 +59,7 @@ export const secondaryButtonStyle = {
   borderRadius: "12px",
   color: "var(--text-main)",
   padding: "0 18px",
+  minHeight: "44px",
   fontWeight: 700,
   whiteSpace: "nowrap",
 };

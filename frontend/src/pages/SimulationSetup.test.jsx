@@ -484,4 +484,88 @@ describe("SimulationSetup", () => {
       expect(api.populateHorses).not.toHaveBeenCalled();
     });
   });
+
+  describe("polish and bug fixes", () => {
+    async function addFiveBySearch(user) {
+      const horseInput = screen.getByPlaceholderText("Search horses by name to add to the field...");
+      for (const name of ["Zephyr (AUS)", "Desert Falcon (IRE)", "Bailly's Comet (GB)", "Silver Arrow (GB)", "Midnight Runner (IRE)"]) {
+        await user.type(horseInput, name.slice(0, 3));
+        await user.click(await screen.findByText(name));
+      }
+    }
+
+    it("tells a logged-in user when a run wasn't saved (e.g. their session expired)", async () => {
+      const user = userEvent.setup();
+      useAuth.mockReturnValue({ user: { email: "rider@example.com" } });
+      api.runCustomSimulation.mockResolvedValue({ ...RUN_RESPONSE, saved: false });
+      renderPage();
+      await screen.findByText("Course");
+      await fillCompleteContext(user);
+      await addFiveBySearch(user);
+      await user.click(screen.getByRole("button", { name: "Run Simulation" }));
+      expect(await screen.findByText(/wasn't saved to your history/)).toBeInTheDocument();
+    });
+
+    it("a horse added by search while a Random Horse request is in flight is kept", async () => {
+      const user = userEvent.setup();
+      let resolvePopulate;
+      api.populateHorses.mockReturnValue(new Promise((r) => (resolvePopulate = r)));
+      renderPage();
+      await screen.findByText("Course");
+
+      await user.click(screen.getByRole("button", { name: "Random Horse" }));
+      const horseInput = screen.getByPlaceholderText("Search horses by name to add to the field...");
+      await user.type(horseInput, "Des");
+      await user.click(await screen.findByText("Desert Falcon (IRE)"));
+      resolvePopulate([HORSE_OPTIONS[0]]);
+
+      expect(await screen.findByText("Zephyr (AUS)")).toBeInTheDocument();
+      expect(screen.getByText("Desert Falcon (IRE)")).toBeInTheDocument();
+      expect(screen.getByText(/2\/18 horses selected/)).toBeInTheDocument();
+    });
+
+    it("disables the random buttons while a request is in flight", async () => {
+      const user = userEvent.setup();
+      let resolvePopulate;
+      api.populateHorses.mockReturnValue(new Promise((r) => (resolvePopulate = r)));
+      renderPage();
+      await screen.findByText("Course");
+      await user.click(screen.getByRole("button", { name: "Random Horse" }));
+      expect(screen.getByRole("button", { name: "Random Horse" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Random Strong Horse" })).toBeDisabled();
+      resolvePopulate(HORSE_OPTIONS);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Random Horse" })).toBeEnabled());
+    });
+
+    it("says so when the race options can't be loaded", async () => {
+      api.getRaceContextOptions.mockRejectedValue(new Error("Couldn't reach the server."));
+      renderPage();
+      expect(await screen.findByText(/Couldn't load the race options/)).toBeInTheDocument();
+    });
+
+    it("clears the 'field is full' message once a horse is removed", async () => {
+      const user = userEvent.setup();
+      const many = Array.from({ length: 18 }, (_, i) => ({ profileId: 100 + i, horse: `Horse ${i}`, lastCourse: "Ayr", lastDate: "2026-05-01" }));
+      renderPage();
+      await screen.findByText("Course");
+      for (let i = 0; i < 18; i++) {
+        api.populateHorses.mockResolvedValueOnce([many[i]]);
+        await user.click(screen.getByRole("button", { name: "Random Horse" }));
+        await screen.findByText(`Horse ${i}`);
+      }
+      await user.click(screen.getByRole("button", { name: "Random Horse" }));
+      expect(await screen.findByText(/maximum of 18/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Remove Horse 0" }));
+      expect(screen.queryByText(/maximum of 18/)).not.toBeInTheDocument();
+    });
+
+    it("race context selects and the horse search have accessible labels", async () => {
+      renderPage();
+      await screen.findByText("Course");
+      for (const label of ["Course", "Going", "Class", "Region", "Surface", "Distance"]) {
+        expect(screen.getByLabelText(label).tagName).toBe("SELECT");
+      }
+      expect(screen.getByLabelText("Search horses")).toBeInTheDocument();
+    });
+  });
 });

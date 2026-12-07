@@ -52,4 +52,23 @@ describe("ErrorBoundary", () => {
     // the fallback rather than the boundary itself crashing.
     expect(screen.getByText("Equi-Metrics")).toBeInTheDocument();
   });
+
+  it("recovers when the reset key changes (e.g. navigating to another page)", () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <ErrorBoundary resetKey="/broken">
+          <Bomb />
+        </ErrorBoundary>
+      </MemoryRouter>
+    );
+    expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <ErrorBoundary resetKey="/about">
+          <p>About page</p>
+        </ErrorBoundary>
+      </MemoryRouter>
+    );
+    expect(screen.getByText("About page")).toBeInTheDocument();
+  });
 });

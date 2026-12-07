@@ -76,4 +76,14 @@ describe("ResetPassword", () => {
     expect(await screen.findByText("Reset link is invalid or has expired")).toBeInTheDocument();
     expect(screen.queryByText("Password reset. Redirecting to login...")).not.toBeInTheDocument();
   });
+
+  it("offers a way to request a new link when the token is missing or rejected", async () => {
+    const user = userEvent.setup();
+    api.resetPassword.mockRejectedValue(new Error("Invalid or expired reset token"));
+    renderResetPassword("bad-token");
+    await user.type(screen.getByLabelText("New password"), "brand-new-password");
+    await user.click(screen.getByRole("button", { name: "Reset Password" }));
+    expect(await screen.findByText("Invalid or expired reset token")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /request a new link/i })).toHaveAttribute("href", "/login");
+  });
 });

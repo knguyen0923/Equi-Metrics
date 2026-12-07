@@ -31,6 +31,12 @@ races — there's no live race-card data source wired up yet. You can still
 build a hypothetical field from real horses via the custom race builder;
 see the module docstring in `registry.py` for how that's scored.
 
+> **Known data issue:** the training data has a row-alignment bug, so race
+> ids, horse names, pedigree, Elo and within-race ranks don't line up with
+> the result rows they sit on. A "race" in the picker can mix runners from
+> several real races. Root cause and fix plan:
+> [docs/data-alignment-bug.md](docs/data-alignment-bug.md).
+
 ## Running it locally
 
 ### Backend

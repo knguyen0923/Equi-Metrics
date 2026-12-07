@@ -59,9 +59,10 @@ describe("Account", () => {
     expect(heading.getByText("rider@example.com")).toBeInTheDocument();
   });
 
-  it("submitting valid passwords calls changePassword and shows a success message", async () => {
+  it("submitting valid passwords calls changePassword, signs back in with the new password, and shows a success message", async () => {
     const user = userEvent.setup();
-    useAuth.mockReturnValue({ user: { email: "rider@example.com" }, loading: false });
+    const login = vi.fn().mockResolvedValue(undefined);
+    useAuth.mockReturnValue({ user: { email: "rider@example.com" }, loading: false, login });
     api.changePassword.mockResolvedValue(null);
     renderAccount();
 
@@ -71,6 +72,9 @@ describe("Account", () => {
 
     expect(api.changePassword).toHaveBeenCalledWith("old-password-123", "brand-new-password");
     expect(await screen.findByText("Password updated.")).toBeInTheDocument();
+    // The change invalidates the old token (token_version bump), so the page
+    // signs back in with the new password to get a fresh one.
+    expect(login).toHaveBeenCalledWith("rider@example.com", "brand-new-password");
     // Fields are cleared after a successful change (see handleSubmit).
     expect(screen.getByLabelText("Current password")).toHaveValue("");
     expect(screen.getByLabelText("New password")).toHaveValue("");
@@ -88,6 +92,28 @@ describe("Account", () => {
 
     expect(await screen.findByText("Current password is incorrect")).toBeInTheDocument();
     expect(screen.queryByText("Password updated.")).not.toBeInTheDocument();
+  });
+
+  it("logs out with a note if signing back in after a password change fails", async () => {
+    const user = userEvent.setup();
+    const login = vi.fn().mockRejectedValue(new Error("Couldn't reach the server."));
+    const logout = vi.fn();
+    useAuth.mockReturnValue({ user: { email: "rider@example.com" }, loading: false, login, logout });
+    api.changePassword.mockResolvedValue(null);
+    renderAccount();
+
+    await user.type(screen.getByLabelText("Current password"), "old-password-123");
+    await user.type(screen.getByLabelText("New password"), "brand-new-password");
+    await user.click(screen.getByRole("button", { name: "Change Password" }));
+
+    await waitFor(() => expect(logout).toHaveBeenCalled());
+  });
+
+  it("password inputs have autocomplete hints for password managers", () => {
+    useAuth.mockReturnValue({ user: { email: "rider@example.com" }, loading: false });
+    renderAccount();
+    expect(screen.getByLabelText("Current password")).toHaveAttribute("autocomplete", "current-password");
+    expect(screen.getByLabelText("New password")).toHaveAttribute("autocomplete", "new-password");
   });
 
   describe("subscription section", () => {
@@ -164,13 +190,11 @@ describe("Account", () => {
       expect(await screen.findByText("Billing is not configured on this server")).toBeInTheDocument();
     });
 
-    it("tells a free-tier user upgrading doesn't unlock anything yet, and lists the roadmap models", () => {
+    it("tells a free-tier user what Pro unlocks today, and lists the roadmap models", () => {
       useAuth.mockReturnValue({ user: { email: "rider@example.com", tier: "free" }, loading: false });
       renderAccount();
 
-      expect(
-        screen.getByText(/It changes your account to Pro, but doesn't unlock anything extra yet/)
-      ).toBeInTheDocument();
+      expect(screen.getByText(/Pro unlocks fact-checked race previews/)).toBeInTheDocument();
       expect(screen.getByText("Coming soon to Pro")).toBeInTheDocument();
       expect(screen.getByText("Random Forest")).toBeInTheDocument();
       expect(screen.getByText("LightGBM Ranker")).toBeInTheDocument();
@@ -178,14 +202,38 @@ describe("Account", () => {
       expect(screen.getByText("Neural Network Ranker")).toBeInTheDocument();
     });
 
-    it("tells a paid-tier user their subscription doesn't unlock anything yet either", () => {
+    it("tells a paid-tier user what their subscription includes", () => {
       useAuth.mockReturnValue({ user: { email: "rider@example.com", tier: "paid" }, loading: false });
       renderAccount();
 
-      expect(
-        screen.getByText(/Your subscription is real .* It doesn't unlock anything extra yet/)
-      ).toBeInTheDocument();
+      expect(screen.getByText(/Your subscription is real .* includes fact-checked race previews/)).toBeInTheDocument();
       expect(screen.getByText("Coming soon to Pro")).toBeInTheDocument();
+    });
+
+    it("sends a user whose payment failed to the portal, not to a second checkout", async () => {
+      const user = userEvent.setup();
+      useAuth.mockReturnValue({
+        user: { email: "rider@example.com", tier: "free", subscription_status: "past_due" },
+        loading: false,
+      });
+      api.createPortalSession.mockResolvedValue({ portal_url: "https://billing.stripe.com/portal/abc" });
+      renderAccount();
+      await user.click(screen.getByRole("button", { name: "Manage Subscription" }));
+      expect(api.createPortalSession).toHaveBeenCalled();
+      expect(api.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("re-reads the plan from the server after returning from Checkout", async () => {
+      const refreshUser = vi.fn().mockResolvedValue({ email: "rider@example.com", tier: "paid" });
+      useAuth.mockReturnValue({ user: { email: "rider@example.com", tier: "free" }, loading: false, refreshUser });
+      render(
+        <MemoryRouter initialEntries={["/account?checkout=success"]}>
+          <Routes>
+            <Route path="/account" element={<Account />} />
+          </Routes>
+        </MemoryRouter>
+      );
+      await waitFor(() => expect(refreshUser).toHaveBeenCalled());
     });
   });
 });

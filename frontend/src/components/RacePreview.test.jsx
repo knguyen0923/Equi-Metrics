@@ -84,9 +84,10 @@ describe("RacePreview", () => {
     expect(screen.queryByRole("button", { name: /generate race preview/i })).not.toBeInTheDocument();
   });
 
-  it("shows logged-out users the upgrade note too", async () => {
+  it("shows logged-out users the paid-plan note with a log-in link", async () => {
     renderPanel({ user: null });
     expect(await screen.findByText(/available on the paid plan/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /log in/i })).toHaveAttribute("href", "/login");
   });
 
   it("generates a verified preview showing each claim with its evidence", async () => {

@@ -1,8 +1,13 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, useLocation } from "react-router-dom";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { AuthProvider } from "./context/AuthContext";
-import "./index.css";
+
+// Resets the error boundary on navigation (see ErrorBoundary's resetKey).
+function RoutedErrorBoundary({ children }) {
+  const location = useLocation();
+  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>;
+}
 
 // Route-level code splitting: each page only downloads when a user
 // actually navigates to it, instead of all of them bloating the one
@@ -27,7 +32,7 @@ function App() {
         {/* Catches a render crash anywhere below and shows a fallback
             instead of a blank page — inside Router/AuthProvider so its own
             Navbar still has routing/auth context available. */}
-        <ErrorBoundary>
+        <RoutedErrorBoundary>
           {/* Shown only while a lazy-loaded page's own chunk is still being
               fetched — typically imperceptible on a normal connection. */}
           <Suspense fallback={<div className="page" style={{ textAlign: "center", padding: "80px 0", color: "var(--text-muted)" }}>Loading…</div>}>
@@ -45,7 +50,7 @@ function App() {
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
-        </ErrorBoundary>
+        </RoutedErrorBoundary>
       </Router>
     </AuthProvider>
   );

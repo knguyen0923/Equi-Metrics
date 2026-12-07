@@ -10,7 +10,6 @@ leave this module (tests check every tool's output, including the card text).
 
 import difflib
 import math
-import re
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -165,7 +164,7 @@ def get_race_card(args: RaceCardArgs) -> dict:
 
 
 def horse_profile(args: HorseProfileArgs) -> dict:
-    matches = registry.search_horses(search=re.escape(args.name), limit=5)
+    matches = registry.search_horses(search=args.name, limit=5)  # plain-text search
     if not matches:
         raise ValueError(f"no horse matching {args.name!r}")
     return {

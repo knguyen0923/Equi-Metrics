@@ -36,8 +36,12 @@ class FakeCursor:
     def __init__(self, docs: list[dict]):
         self._docs = list(docs)
 
-    def sort(self, field: str, direction: int = 1):
-        self._docs.sort(key=lambda d: d.get(field), reverse=direction < 0)
+    def sort(self, field, direction: int = 1):
+        # Accepts pymongo's two forms: sort("field", -1) and
+        # sort([("a", -1), ("b", 1)]). Stable sorts applied last key first.
+        keys = field if isinstance(field, list) else [(field, direction)]
+        for name, dir_ in reversed(keys):
+            self._docs.sort(key=lambda d, n=name: d.get(n), reverse=dir_ < 0)
         return self
 
     def skip(self, n: int):
@@ -85,10 +89,15 @@ class FakeCollection:
         return _Result()
 
     async def update_one(self, filter: dict, update: dict):
+        class _Result:
+            def __init__(self, n):
+                self.matched_count = self.modified_count = n
+
         for doc in self.docs.values():
             if _matches(doc, filter):
                 _apply_update(doc, update)
-                return
+                return _Result(1)
+        return _Result(0)
 
     def find(self, filter: dict | None = None):
         filter = filter or {}

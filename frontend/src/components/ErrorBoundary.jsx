@@ -13,6 +13,15 @@ export default class ErrorBoundary extends Component {
     return { hasError: true };
   }
 
+  // App passes the current path as resetKey, so navigating away from a
+  // crashed page (e.g. via the fallback's own navbar) shows the new page
+  // instead of keeping the error screen up.
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
   componentDidCatch(error, info) {
     // No error-tracking service (Sentry, etc.) is wired up — this is the
     // one place a render crash is at least visible, in the browser console,
@@ -32,7 +41,7 @@ export default class ErrorBoundary extends Component {
               <h2>Something went wrong</h2>
               <p>An unexpected error occurred. Reloading the page usually fixes this.</p>
             </div>
-            <button type="button" onClick={() => window.location.assign("/")}>
+            <button type="button" className="primary-button" onClick={() => window.location.assign("/")}>
               Back to Home
             </button>
           </section>

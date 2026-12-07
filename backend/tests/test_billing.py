@@ -147,7 +147,16 @@ def _post_webhook(client, monkeypatch, event, sig_header="t=1,v1=fake"):
     def construct_event(payload, sig, secret):
         return event
 
+    # Subscription handlers re-fetch the subscription from Stripe (events
+    # can arrive out of order); here Stripe's current state is the event's.
+    async def retrieve_async(subscription_id, **kwargs):
+        obj = event["data"]["object"]
+        if event["type"] == "checkout.session.completed":
+            return {"id": subscription_id, "customer": obj["customer"], "status": "active"}
+        return obj
+
     monkeypatch.setattr(stripe.Webhook, "construct_event", construct_event)
+    monkeypatch.setattr(stripe.Subscription, "retrieve_async", retrieve_async)
     return client.post("/billing/webhook", content=b"{}", headers={"stripe-signature": sig_header})
 
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { useAuth } from "../context/useAuth";
@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 // Minimal account page — change-password plus subscription management.
 // Only reachable when logged in; bounces to /login otherwise.
 export default function Account() {
-  const { user, loading } = useAuth();
+  const { user, loading, login, logout, refreshUser } = useAuth();
   const [searchParams] = useSearchParams();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -16,12 +16,31 @@ export default function Account() {
   const [submitting, setSubmitting] = useState(false);
   const [billingError, setBillingError] = useState("");
   const [billingSubmitting, setBillingSubmitting] = useState(false);
+  const checkoutResult = searchParams.get("checkout");
+
+  // Back from Stripe Checkout: the webhook that changes the tier may land
+  // a moment after the redirect, so re-read the user now and once more
+  // shortly after, instead of showing "Free" next to "Thanks!".
+  useEffect(() => {
+    if (checkoutResult !== "success" || !refreshUser) return;
+    refreshUser().catch(() => {});
+    const timer = setTimeout(() => refreshUser().catch(() => {}), 3000);
+    return () => clearTimeout(timer);
+  }, [checkoutResult, refreshUser]);
+
+  // Pressing Back from Stripe can restore this page from the browser's
+  // back/forward cache with the button still "Please wait...".
+  useEffect(() => {
+    const reset = (event) => event.persisted && setBillingSubmitting(false);
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
 
   // Wait for AuthContext to finish checking the stored token before
   // deciding whether to redirect, so a logged-in user isn't briefly bounced
   // to /login while their session is still being restored on page load.
   if (loading) return null;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace state={{ from: "/account" }} />;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -30,30 +49,45 @@ export default function Account() {
     setSubmitting(true);
     try {
       await api.changePassword(currentPassword, newPassword);
+    } catch (err) {
+      setError(err.message);
+      setSubmitting(false);
+      return;
+    }
+    // Changing the password bumps the account's token_version, so the
+    // stored token stops working. Sign back in with the new password to
+    // get a fresh one; if that fails, log out rather than leave a dead
+    // session that looks logged in.
+    try {
+      await login(user.email, newPassword);
       setSuccess(true);
       setCurrentPassword("");
       setNewPassword("");
-    } catch (err) {
-      setError(err.message);
+    } catch {
+      logout();
     } finally {
       setSubmitting(false);
     }
   }
 
+  // A subscription waiting on payment is fixed in the Stripe portal (new
+  // card), not by buying a second one — the backend refuses that anyway.
+  const needsPayment = ["past_due", "unpaid"].includes(user.subscription_status);
+  const canManage = user.tier !== "free" || needsPayment;
+
   async function handleBillingClick() {
     setBillingError("");
     setBillingSubmitting(true);
     try {
-      const { checkout_url, portal_url } =
-        user.tier === "free" ? await api.createCheckoutSession() : await api.createPortalSession();
+      const { checkout_url, portal_url } = canManage
+        ? await api.createPortalSession()
+        : await api.createCheckoutSession();
       window.location.href = checkout_url || portal_url;
     } catch (err) {
       setBillingError(err.message);
       setBillingSubmitting(false);
     }
   }
-
-  const checkoutResult = searchParams.get("checkout");
 
   return (
     <>
@@ -85,16 +119,15 @@ export default function Account() {
                 })}
               </p>
             )}
-            {billingError && <p style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{billingError}</p>}
+            {billingError && <p role="alert" style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{billingError}</p>}
             {/* Upgrading is a real Stripe subscription (sandbox/test mode
-                right now), but no route actually gates any feature behind
-                tier yet (see require_tier in backend/app/security.py) — this
-                says so plainly instead of leaving "Upgrade" to imply
-                something it doesn't do yet. */}
+                right now). The one Pro feature today is the race preview
+                (require_tier("paid") on POST /simulations/preview), which
+                only appears where the server has it switched on. */}
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
               {user.tier === 'free'
-                ? "Upgrading is a real subscription (test-mode Stripe right now — no real charge). It changes your account to Pro, but doesn't unlock anything extra yet: every account runs the same prediction model today."
-                : "Your subscription is real (test-mode Stripe right now — no real charge). It doesn't unlock anything extra yet: every account runs the same prediction model today."}
+                ? "Upgrading is a real subscription (test-mode Stripe right now — no real charge). Pro unlocks fact-checked race previews under your results, where the server has them switched on. Everyone runs the same prediction model."
+                : "Your subscription is real (test-mode Stripe right now — no real charge) and includes fact-checked race previews under your results, where the server has them switched on."}
             </p>
             <div
               style={{
@@ -119,8 +152,8 @@ export default function Account() {
                 <li>Neural Network Ranker</li>
               </ul>
             </div>
-            <button type="button" onClick={handleBillingClick} disabled={billingSubmitting}>
-              {billingSubmitting ? 'Please wait...' : user.tier === 'free' ? 'Upgrade' : 'Manage Subscription'}
+            <button type="button" className="primary-button" onClick={handleBillingClick} disabled={billingSubmitting}>
+              {billingSubmitting ? 'Please wait...' : canManage ? 'Manage Subscription' : 'Upgrade'}
             </button>
           </div>
 
@@ -130,6 +163,7 @@ export default function Account() {
               id="account-current-password"
               type="password"
               placeholder="Current password"
+              autoComplete="current-password"
               required
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
@@ -139,13 +173,14 @@ export default function Account() {
               id="account-new-password"
               type="password"
               placeholder="New password"
+              autoComplete="new-password"
               required
               minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
             />
-            {error && <p style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{error}</p>}
-            {success && <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Password updated.</p>}
+            {error && <p role="alert" style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{error}</p>}
+            {success && <p role="status" style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Password updated.</p>}
             <button type="submit" style={{ marginTop: '10px' }} disabled={submitting}>
               {submitting ? "Please wait..." : "Change Password"}
             </button>

@@ -51,7 +51,8 @@ export default function RacePreview({ request, user }) {
 
       {!isPaid ? (
         <p className="race-preview-note">
-          Race previews are available on the paid plan. <Link to="/account">Upgrade</Link>
+          Race previews are available on the paid plan.{" "}
+          {user ? <Link to="/account">Upgrade</Link> : <Link to="/login">Log in</Link>}
         </p>
       ) : (
         <>
