@@ -568,12 +568,13 @@ the number tolerance (0.1%) was too loose to tell 1498.03 from 1498.68 Elo;
 it is now 0.02%. All fixed test-first, plus a second one-statement guard in
 the runner, optimal row pairing in the matcher, and safer resume.
 
-**Data finding (affects earlier phases too):** `race_key` (source race id
-+ date, built in `scripts/build_ml_data.py`) does not identify one race. The
-source ids repeat across courses, so 1,261 of the 1,770 test `race_key`s mix
-runners from different courses (one has Morphettville, Nakayama and Randwick
-together), and 353 have more than one winner. Phase 5 uses `race_key` as
-"a race" because the rest of the project does, but the historical-race
-picker, the Phase 0–1 ranking metrics and probably the model's training
-groups are affected. Worth fixing in the data pipeline separately, e.g.
-key on (race id, date, course).
+**Data finding (affects earlier phases too):** `race_key` does not identify
+one race: 1,261 of the 1,770 test `race_key`s mix runners from different
+courses, and 353 have more than one winner. The cause is a row-alignment bug
+in the training notebook (cell 88 copies race and horse ids by index after
+cell 62 re-sorted the data), so each runner row carries another row's race
+id, horse name, pedigree, Elo and within-race ranks. Those features carry
+about 46% of the model's gain. Root cause, evidence, impact and the fix plan
+(rebuild from the raw export and retrain) are in
+[docs/data-alignment-bug.md](docs/data-alignment-bug.md). Phase 5 uses
+`race_key` as "a race" because the rest of the project does.
