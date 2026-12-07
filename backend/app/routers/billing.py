@@ -28,7 +28,9 @@ stripe.api_key = settings.stripe_secret_key
 _SUBSCRIPTION_ACTIVE_STATUSES = {"active", "trialing"}
 # A subscription that still exists and is waiting on payment: the fix is to
 # update the card in the Customer Portal, not to start a second one.
-_SUBSCRIPTION_NEEDS_PAYMENT_STATUSES = {"past_due", "unpaid", "incomplete"}
+# ("incomplete" isn't here: the portal can't complete those, and they expire
+# within a day, so a fresh checkout is the way forward.)
+_SUBSCRIPTION_NEEDS_PAYMENT_STATUSES = {"past_due", "unpaid"}
 
 
 def _billing_unavailable(exc: Exception) -> HTTPException:
@@ -159,15 +161,21 @@ async def create_portal_session(user: dict = Depends(get_current_user)):
     return PortalSessionResponse(portal_url=portal.url)
 
 
-async def _current_subscription(event_subscription: dict) -> dict:
+async def _current_subscription(subscription_id: str) -> dict | None:
     """The subscription as Stripe has it now. Stripe doesn't deliver events
     in order, so a late "created (incomplete)" could otherwise overwrite a
-    newer "updated (active)" and downgrade a paying user. A failed fetch is
-    a 503, so Stripe retries the event later."""
+    newer "updated (active)" and downgrade a paying user. None if Stripe no
+    longer has it at all (nothing to apply, and retrying won't help); any
+    other failed fetch is a 503, so Stripe retries the event later."""
     try:
-        current = await stripe.Subscription.retrieve_async(event_subscription["id"])
+        current = await stripe.Subscription.retrieve_async(subscription_id)
+    except stripe.InvalidRequestError as exc:
+        if getattr(exc, "code", None) == "resource_missing":
+            logger.warning("Webhook for subscription %s that Stripe no longer has — ignoring", subscription_id)
+            return None
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Try again later") from exc
     except stripe.StripeError as exc:
-        logger.warning("Couldn't fetch subscription %s: %s", event_subscription["id"], exc)
+        logger.warning("Couldn't fetch subscription %s: %s", subscription_id, exc)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Try again later") from exc
     return current.to_dict() if hasattr(current, "to_dict") else current
 
@@ -178,7 +186,9 @@ async def _apply_subscription_update(subscription: dict, users_collection) -> No
     if user is None:
         logger.warning("Webhook for unknown Stripe customer %s — ignoring", customer_id)
         return
-    subscription = await _current_subscription(subscription)
+    subscription = await _current_subscription(subscription["id"])
+    if subscription is None:
+        return
 
     # Guards against a customer with more than one subscription (see
     # create_checkout_session's check, and _owns_subscription's docstring):
@@ -280,7 +290,8 @@ async def stripe_webhook(request: Request, users_collection=Depends(get_users_co
         customer_id = data["customer"]
         user = await users_collection.find_one({"stripe_customer_id": customer_id})
         subscription_id = data.get("subscription")
-        if user is not None and subscription_id and _owns_subscription(user, subscription_id):
+        current = await _current_subscription(subscription_id) if user is not None and subscription_id else None
+        if current is not None and _owns_subscription(user, subscription_id, current["status"]):
             await users_collection.update_one(
                 {"_id": user["_id"]}, {"$set": {"stripe_subscription_id": subscription_id}}
             )

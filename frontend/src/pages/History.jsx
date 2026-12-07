@@ -43,11 +43,16 @@ export default function History() {
   }, [user]);
 
   function loadMore() {
+    setError("");
     setLoadingMore(true);
     api
       .getHistory({ skip: simulations.length, limit: PAGE_SIZE })
       .then((page) => {
-        setSimulations((prev) => [...prev, ...page]);
+        // A run saved in another tab shifts the pages by one; skip repeats.
+        setSimulations((prev) => {
+          const seen = new Set(prev.map((s) => s.id));
+          return [...prev, ...page.filter((s) => !seen.has(s.id))];
+        });
         setHasMore(page.length === PAGE_SIZE);
       })
       .catch((err) => setError(err.message))

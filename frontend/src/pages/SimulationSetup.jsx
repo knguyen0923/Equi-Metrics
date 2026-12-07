@@ -129,9 +129,14 @@ export default function SimulationSetup() {
     setPopulating(true);
     try {
       const candidates = await api.populateHorses({ raceClass, limit: 20 });
-      const fresh = candidates.find((h) => !selectedHorses.some((s) => s.profileId === h.profileId));
-      if (fresh) {
-        addToField(fresh);
+      // Picks against the latest field (not this click's snapshot), so a
+      // horse added by search meanwhile doesn't make this add nothing.
+      const anyNew = candidates.some((h) => !selectedHorses.some((s) => s.profileId === h.profileId));
+      if (anyNew) {
+        setSelectedHorses((prev) => {
+          const fresh = candidates.find((h) => !prev.some((s) => s.profileId === h.profileId));
+          return fresh && prev.length < MAX_FIELD_SIZE ? [...prev, fresh] : prev;
+        });
       } else {
         setPopulateMessage(raceClass ? `No new ${raceClass} horses to add.` : "No new horses to add.");
       }

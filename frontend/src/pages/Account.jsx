@@ -72,7 +72,7 @@ export default function Account() {
 
   // A subscription waiting on payment is fixed in the Stripe portal (new
   // card), not by buying a second one — the backend refuses that anyway.
-  const needsPayment = ["past_due", "unpaid", "incomplete"].includes(user.subscription_status);
+  const needsPayment = ["past_due", "unpaid"].includes(user.subscription_status);
   const canManage = user.tier !== "free" || needsPayment;
 
   async function handleBillingClick() {

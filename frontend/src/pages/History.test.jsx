@@ -213,4 +213,23 @@ describe("History", () => {
     expect(api.getHistoryDetail).toHaveBeenCalledWith("sim1");
     expect(row).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("a failed Load more can be retried, and its error clears", async () => {
+    const user = userEvent.setup();
+    useAuth.mockReturnValue({ user: { email: "rider@example.com" }, loading: false });
+    const page = (start, n) =>
+      Array.from({ length: n }, (_, i) => ({ id: `s${start + i}`, date: "2026-07-01", track: `Track ${start + i}`, model: "XGBRanker", winner: "W" }));
+    api.getHistory
+      .mockResolvedValueOnce(page(0, 20))
+      .mockRejectedValueOnce(new Error("Couldn't reach the server."))
+      .mockResolvedValueOnce([...page(19, 1), ...page(20, 3)]);
+    renderHistory();
+    await screen.findByText("Track 0");
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Couldn't reach the server.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Track 22")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't reach the server.")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Track 19")).toHaveLength(1);
+  });
 });

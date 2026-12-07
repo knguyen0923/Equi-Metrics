@@ -245,7 +245,7 @@ def test_concurrent_checkouts_end_up_on_one_stripe_customer(client, fake_db, str
     assert deleted == ["cus_loser"]
 
 
-@pytest.mark.parametrize("status_value", ["past_due", "unpaid", "incomplete"])
+@pytest.mark.parametrize("status_value", ["past_due", "unpaid"])
 def test_checkout_is_refused_while_a_subscription_needs_payment(client, fake_db, stripe_on, monkeypatch, status_value):
     headers = _headers(client)
     user = _user(fake_db)
@@ -337,3 +337,46 @@ def test_webhook_asks_stripe_to_retry_when_the_subscription_cannot_be_fetched(cl
     monkeypatch.setattr(stripe.Subscription, "retrieve_async", boom)
     response = client.post("/billing/webhook", content=b"{}", headers={"stripe-signature": "t=1,v1=x"})
     assert response.status_code == 503
+
+
+def test_a_late_checkout_event_for_an_old_subscription_does_not_take_over(client, fake_db, stripe_on, monkeypatch):
+    # Regression review: checkout.session.completed passed no status, so an
+    # old subscription replaced a past_due tracked one and the user got stuck.
+    signup(client)
+    user = _user(fake_db)
+    user.update(stripe_customer_id="cus_1", stripe_subscription_id="sub_B", subscription_status="past_due", tier="free")
+    event = {"type": "checkout.session.completed", "data": {"object": {"customer": "cus_1", "subscription": "sub_A"}}}
+    assert _post_event(client, monkeypatch, event, current=_sub("sub_A", "canceled")).status_code == 200
+    assert _user(fake_db)["stripe_subscription_id"] == "sub_B"
+
+
+def test_a_checkout_for_a_new_active_subscription_still_replaces_a_lapsed_one(client, fake_db, stripe_on, monkeypatch):
+    signup(client)
+    user = _user(fake_db)
+    user.update(stripe_customer_id="cus_1", stripe_subscription_id="sub_old", subscription_status="canceled", tier="free")
+    event = {"type": "checkout.session.completed", "data": {"object": {"customer": "cus_1", "subscription": "sub_new"}}}
+    assert _post_event(client, monkeypatch, event, current=_sub("sub_new", "active")).status_code == 200
+    assert _user(fake_db)["stripe_subscription_id"] == "sub_new"
+
+
+def test_a_subscription_stripe_no_longer_has_is_acknowledged_not_retried(client, fake_db, stripe_on, monkeypatch):
+    signup(client)
+    _user(fake_db)["stripe_customer_id"] = "cus_1"
+    event = {"type": "customer.subscription.updated", "data": {"object": _sub("sub_gone", "active")}}
+    monkeypatch.setattr(stripe.Webhook, "construct_event", lambda payload, sig, secret: event)
+
+    async def missing(subscription_id, **kwargs):
+        raise stripe.InvalidRequestError("No such subscription", "id", code="resource_missing")
+
+    monkeypatch.setattr(stripe.Subscription, "retrieve_async", missing)
+    response = client.post("/billing/webhook", content=b"{}", headers={"stripe-signature": "t=1,v1=x"})
+    assert response.status_code == 200 and _user(fake_db).get("tier", "free") == "free"
+
+
+def test_checkout_is_allowed_for_an_incomplete_subscription(client, fake_db, stripe_on, monkeypatch):
+    # The Customer Portal can't complete an incomplete subscription, so
+    # sending the user there would leave them stuck for ~23 hours.
+    headers = _headers(client)
+    _user(fake_db).update(stripe_customer_id="cus_1", stripe_subscription_id="sub_x", subscription_status="incomplete")
+    _session(monkeypatch)
+    assert client.post("/billing/checkout-session", json={}, headers=headers).status_code == 200
