@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { api } from "../lib/api";
 
@@ -15,6 +15,14 @@ export default function ResetPassword() {
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
 
+  // Brief pause so the "password reset" confirmation is actually readable
+  // before redirecting to log in; cancelled if the user leaves first.
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => navigate("/login"), 1500);
+    return () => clearTimeout(timer);
+  }, [done, navigate]);
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
@@ -22,9 +30,6 @@ export default function ResetPassword() {
     try {
       await api.resetPassword(token, password);
       setDone(true);
-      // Brief pause so the "password reset" confirmation is actually
-      // readable before redirecting to log in with the new password.
-      setTimeout(() => navigate("/login"), 1500);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -52,13 +57,20 @@ export default function ResetPassword() {
                 id="reset-new-password"
                 type="password"
                 placeholder="New password"
+                autoComplete="new-password"
                 required
                 minLength={8}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={!token}
               />
-              {error && <p style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{error}</p>}
+              {error && <p role="alert" style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{error}</p>}
+              {(!token || error) && (
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                  Links expire after a while. <Link to="/login">Request a new link</Link> from the login page
+                  ("Forgot password?").
+                </p>
+              )}
               <button type="submit" style={{ marginTop: '10px' }} disabled={!token || submitting}>
                 {submitting ? "Please wait..." : "Reset Password"}
               </button>

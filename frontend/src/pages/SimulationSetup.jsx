@@ -43,9 +43,14 @@ export default function SimulationSetup() {
   );
   const [selectedHorses, setSelectedHorses] = useState([]);
   const [populateMessage, setPopulateMessage] = useState("");
+  const [populating, setPopulating] = useState(false);
+  const [optionsError, setOptionsError] = useState("");
 
   // --- State for the Results & Stats ---
   const [simulationResults, setSimulationResults] = useState(null);
+  // Whether the backend wrote the last run to history (false for anonymous
+  // runs, and for a logged-in user whose token has stopped working).
+  const [lastRunSaved, setLastRunSaved] = useState(false);
   // The request behind the results on screen, so a race preview explains
   // exactly that field (set only when a run succeeds).
   const [lastRequest, setLastRequest] = useState(null);
@@ -60,7 +65,10 @@ export default function SimulationSetup() {
   // instead of being hardcoded here, so they only need to change in one place.
   useEffect(() => {
     api.getStats().then(setSimulationStats).catch(() => {});
-    api.getRaceContextOptions().then(setContextOptions).catch(() => {});
+    api
+      .getRaceContextOptions()
+      .then(setContextOptions)
+      .catch(() => setOptionsError("Couldn't load the race options. Reload the page to try again."));
   }, []);
 
   function handleContextChange(field, value) {
@@ -87,19 +95,29 @@ export default function SimulationSetup() {
     setContext(next);
   }
 
+  // Adds use functional updates so a horse added while a Random Horse
+  // request is in flight isn't overwritten when that request resolves.
+  function addToField(horse) {
+    setSelectedHorses((prev) =>
+      prev.length >= MAX_FIELD_SIZE || prev.some((h) => h.profileId === horse.profileId) ? prev : [...prev, horse]
+    );
+  }
+
   function handleAddHorse(horse) {
     if (selectedHorses.some((h) => h.profileId === horse.profileId)) return;
     if (selectedHorses.length >= MAX_FIELD_SIZE) {
       setPopulateMessage(`Your field already has the maximum of ${MAX_FIELD_SIZE} horses.`);
       return;
     }
-    setSelectedHorses([...selectedHorses, horse]);
+    setPopulateMessage("");
+    addToField(horse);
     setHorseSearchTerm("");
     setHorseOptions([]);
   }
 
   function handleRemoveHorse(profileId) {
-    setSelectedHorses(selectedHorses.filter((h) => h.profileId !== profileId));
+    setPopulateMessage("");
+    setSelectedHorses((prev) => prev.filter((h) => h.profileId !== profileId));
   }
 
   async function populateHorses(raceClass) {
@@ -108,16 +126,19 @@ export default function SimulationSetup() {
       setPopulateMessage(`Your field already has the maximum of ${MAX_FIELD_SIZE} horses.`);
       return;
     }
+    setPopulating(true);
     try {
       const candidates = await api.populateHorses({ raceClass, limit: 20 });
       const fresh = candidates.find((h) => !selectedHorses.some((s) => s.profileId === h.profileId));
       if (fresh) {
-        setSelectedHorses([...selectedHorses, fresh]);
+        addToField(fresh);
       } else {
         setPopulateMessage(raceClass ? `No new ${raceClass} horses to add.` : "No new horses to add.");
       }
     } catch (err) {
-      setError(err.message);
+      setPopulateMessage(err.message);
+    } finally {
+      setPopulating(false);
     }
   }
 
@@ -148,6 +169,7 @@ export default function SimulationSetup() {
     try {
       const response = await fn();
       setSimulationResults(response.results);
+      setLastRunSaved(Boolean(response.saved));
       setLastRequest(requestPayload);
     } catch (err) {
       setError(err.message);
@@ -200,20 +222,28 @@ export default function SimulationSetup() {
             onRemoveHorse={handleRemoveHorse}
             onPopulateRandom={handlePopulateRandom}
             onPopulateClassOne={handlePopulateClassOne}
+            populating={populating}
             populateMessage={populateMessage}
+            minFieldSize={MIN_FIELD_SIZE}
+            maxFieldSize={MAX_FIELD_SIZE}
             canRunCustom={canRunCustom}
             isSimulating={isSimulating}
             onRunCustomSimulation={handleRunCustomSimulation}
           />
 
-          {statusMessage && <p style={{ color: 'var(--text-muted)', marginTop: '8px' }}>{statusMessage}</p>}
-          {error && <p style={{ color: 'var(--orange)', marginTop: '8px' }}>{error}</p>}
+          {optionsError && <p role="alert" style={{ color: 'var(--orange)', marginTop: '8px' }}>{optionsError}</p>}
+          {statusMessage && <p role="status" style={{ color: 'var(--text-muted)', marginTop: '8px' }}>{statusMessage}</p>}
+          {error && <p role="alert" style={{ color: 'var(--orange)', marginTop: '8px' }}>{error}</p>}
           {/* Simulations run without logging in, but only get saved to
               history if the user was logged in at the time — see
-              backend/app/routers/simulations.py's run_custom_simulation */}
-          {!user && simulationResults && (
+              backend/app/routers/simulations.py's run_custom_simulation.
+              The response's `saved` flag is the truth: a logged-in user
+              whose token stopped working gets an unsaved run too. */}
+          {simulationResults && !lastRunSaved && (
             <p style={{ color: 'var(--text-muted)', marginTop: '8px' }}>
-              Log in to save this result to your history.
+              {user
+                ? "This result wasn't saved to your history. Your session may have expired; log in again to save runs."
+                : "Log in to save this result to your history."}
             </p>
           )}
         </section>

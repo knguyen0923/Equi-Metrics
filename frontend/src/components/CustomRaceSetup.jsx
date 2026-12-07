@@ -27,7 +27,10 @@ export default function CustomRaceSetup({
   onRemoveHorse,
   onPopulateRandom,
   onPopulateClassOne,
+  populating = false,
   populateMessage,
+  minFieldSize = 5,
+  maxFieldSize = 18,
   canRunCustom,
   isSimulating,
   onRunCustomSimulation,
@@ -55,6 +58,7 @@ export default function CustomRaceSetup({
           return (
             <select
               key={key}
+              aria-label={label}
               value={context[key]}
               onChange={(e) => onContextChange(key, e.target.value)}
               // A required field left empty gets an orange border up front,
@@ -71,9 +75,9 @@ export default function CustomRaceSetup({
         })}
       </div>
 
-      <div style={{ display: "flex", gap: "8px", marginTop: "16px" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "16px" }}>
         <div
-          style={{ position: "relative", flex: 1 }}
+          style={{ position: "relative", flex: "1 1 240px", minWidth: 0 }}
           onBlur={(e) => {
             // Closes only when focus actually leaves this whole group (the
             // input or one of the dropdown's own buttons) — not when focus
@@ -85,6 +89,7 @@ export default function CustomRaceSetup({
         >
           <input
             className="search-input"
+            aria-label="Search horses"
             placeholder="Search horses by name to add to the field..."
             value={horseSearchTerm}
             onChange={(e) => onHorseSearchTermChange(e.target.value)}
@@ -117,16 +122,16 @@ export default function CustomRaceSetup({
             "Random Strong Horse" pulls from Class 1 (the highest class) of
             each horse's most recent race only, same as every other profile
             field (see registry.search_horses). */}
-        <button type="button" onClick={onPopulateRandom} style={secondaryButtonStyle}>
+        <button type="button" onClick={onPopulateRandom} disabled={populating} style={{ ...secondaryButtonStyle, opacity: populating ? 0.6 : 1 }}>
           Random Horse
         </button>
-        <button type="button" onClick={onPopulateClassOne} style={secondaryButtonStyle}>
+        <button type="button" onClick={onPopulateClassOne} disabled={populating} style={{ ...secondaryButtonStyle, opacity: populating ? 0.6 : 1 }}>
           Random Strong Horse
         </button>
       </div>
 
       {populateMessage && (
-        <p style={{ color: "var(--text-muted)", marginTop: "8px", fontSize: "0.85em" }}>{populateMessage}</p>
+        <p role="status" style={{ color: "var(--text-muted)", marginTop: "8px", fontSize: "0.85em" }}>{populateMessage}</p>
       )}
 
       {selectedHorses.length > 0 && (
@@ -167,13 +172,13 @@ export default function CustomRaceSetup({
 
       <p
         style={{
-          color: selectedHorses.length < 5 ? "var(--orange)" : "var(--text-muted)",
+          color: selectedHorses.length < minFieldSize ? "var(--orange)" : "var(--text-muted)",
           marginTop: "8px",
           fontSize: "0.85em",
         }}
       >
-        {selectedHorses.length}/18 horses selected
-        {selectedHorses.length < 5 && ` — add at least ${5 - selectedHorses.length} more to run`}
+        {selectedHorses.length}/{maxFieldSize} horses selected
+        {selectedHorses.length < minFieldSize && ` — add at least ${minFieldSize - selectedHorses.length} more to run`}
       </p>
       <p style={{ color: "var(--text-muted)", marginTop: "4px", fontSize: "0.85em" }}>
         Each horse's ratings/history come from their own real past races; how
