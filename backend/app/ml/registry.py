@@ -308,7 +308,9 @@ def search_horses(
     # seed age/ratings/jockey/etc. defaults for the custom race.
     latest = _LATEST_HORSE_PROFILES
     if search:
-        latest = latest[latest["runner_horse"].str.contains(search, case=False, na=False)]
+        # regex=False: the search box is plain text. As a regex, "(" was a
+        # 500 and "(.*.*.*)*!" could pin the CPU for minutes.
+        latest = latest[latest["runner_horse"].str.contains(search, case=False, na=False, regex=False)]
     if race_class:
         # Filters on the class of each horse's most-recent race (the same
         # one their profile is seeded from), not their full career history —
@@ -343,16 +345,44 @@ def search_horses(
     ]
 
 
+_CONTEXT_CHOICES = {
+    "course": ("courses", "Unknown course"),
+    "going": ("goings", "Unknown going"),
+    "race_class": ("classes", "Unknown race class"),
+    "region": ("regions", "Unknown region"),
+    "surface": ("surfaces", "Unknown surface"),
+    "distance_category": ("distanceCategories", "Unknown distance category"),
+}
+
+
+def validate_context(context: dict) -> None:
+    """Reject race conditions the model never saw. Unknown values used to
+    one-hot encode to all zeros and run silently."""
+    for field, (options_key, message) in _CONTEXT_CHOICES.items():
+        allowed = _RACE_CONTEXT_OPTIONS[options_key]
+        if field == "race_class":
+            allowed = [*allowed, "0"]  # unclassed: in the data, not offered in the UI
+        if context.get(field) not in allowed:
+            raise ValueError(f"{message}: {context.get(field)!r}")
+    if _COURSE_TO_REGION.get(context["course"]) != context["region"]:
+        raise ValueError(f"{context['course']} is not in region {context['region']}")
+
+
 def predict_custom(context: dict, profile_ids: list[int]) -> list[HorseResult]:
     if len(profile_ids) < 3:
         raise ValueError("Select at least 3 horses")
     if len(set(profile_ids)) != len(profile_ids):
         raise ValueError("The same horse was selected twice")
+    validate_context(context)
 
     try:
         rows = _RACES_DF.loc[profile_ids].copy()
     except KeyError:
         raise ValueError("Unknown horse profile id") from None
+    # Different profile ids can point at the same horse (one per appearance).
+    if rows["runner_horse"].duplicated().any():
+        name = rows.loc[rows["runner_horse"].duplicated(), "runner_horse"].iloc[0]
+        raise ValueError(f"The same horse was selected twice: {name}")
 
     rows["race_course"] = context["course"]
     rows["race_going"] = context["going"]

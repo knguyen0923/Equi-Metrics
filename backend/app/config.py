@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     stripe_default_price_id: str = ""
+    # Other price ids a client may ask for (comma-separated). Empty = only
+    # the default price can be bought; a client-chosen price is never
+    # passed to Stripe unless it's listed here.
+    stripe_allowed_price_ids: str = ""
     stripe_checkout_success_url: str = ""
     stripe_checkout_cancel_url: str = ""
 

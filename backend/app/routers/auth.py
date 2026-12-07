@@ -89,7 +89,10 @@ async def signup(request: Request, payload: UserCreate, users_collection=Depends
 async def login(request: Request, payload: UserLogin, users_collection=Depends(get_users_collection)):
     email = payload.email.lower()
     user = await users_collection.find_one({"email": email})
-    if user is None or not verify_password(payload.password, user["password_hash"]):
+    # verify_password runs bcrypt even for an unknown email (password_hash
+    # None), so response time doesn't reveal which emails are registered.
+    password_ok = verify_password(payload.password, user["password_hash"] if user else None)
+    if user is None or not password_ok:
         # Same error whether the email doesn't exist or the password is
         # wrong — avoids confirming to an attacker which emails are registered.
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
@@ -142,11 +145,15 @@ async def reset_password(payload: ResetPasswordRequest, users_collection=Depends
     token_hash = hash_reset_token(payload.token)
     user = await users_collection.find_one({"reset_token_hash": token_hash})
     expires = user.get("reset_token_expires") if user else None
+    if expires is not None and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)  # stored as UTC; older clients read it back naive
     if user is None or expires is None or expires < datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link is invalid or has expired")
 
-    await users_collection.update_one(
-        {"_id": user["_id"]},
+    # Filtering on the token hash too makes the reset single-use even for
+    # two simultaneous requests with the same link: only one can match.
+    result = await users_collection.update_one(
+        {"_id": user["_id"], "reset_token_hash": token_hash},
         {
             "$set": {"password_hash": hash_password(payload.new_password)},
             # Bumping token_version logs out every device that was using the
@@ -157,6 +164,8 @@ async def reset_password(payload: ResetPasswordRequest, users_collection=Depends
             "$unset": {"reset_token_hash": "", "reset_token_expires": ""},
         },
     )
+    if result is not None and getattr(result, "matched_count", 1) == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset link is invalid or has expired")
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
@@ -172,7 +181,12 @@ async def change_password(
         {"_id": user["_id"]},
         # Same token_version bump as reset-password, for the same reason —
         # this also means the token used to make *this* request stops
-        # working right after, so the frontend must re-login or store the
-        # new one (it currently just shows a success message).
-        {"$set": {"password_hash": hash_password(payload.new_password)}, "$inc": {"token_version": 1}},
+        # working right after, so the frontend signs back in with the new
+        # password (see Account.jsx). Any pending reset link is cancelled
+        # too: it was issued for the old password.
+        {
+            "$set": {"password_hash": hash_password(payload.new_password)},
+            "$inc": {"token_version": 1},
+            "$unset": {"reset_token_hash": "", "reset_token_expires": ""},
+        },
     )

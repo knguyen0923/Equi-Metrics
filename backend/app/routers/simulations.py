@@ -91,8 +91,10 @@ async def get_race_context_options():
     return registry.get_race_context_options()
 
 
+# Plain def (not async): the pandas search is CPU work, so FastAPI runs it
+# in the threadpool instead of blocking the event loop for every request.
 @router.get("/horses", response_model=list[HorseProfile])
-async def get_horses(
+def get_horses(
     search: str = Query(default="", max_length=100),
     limit: int = Query(default=20, ge=1, le=500),
     # race_class/random back the frontend's "Populate Random"/"Populate
@@ -138,7 +140,7 @@ async def run_custom_simulation(
 @router.get("/history", response_model=list[HistoryItem])
 async def get_history(
     limit: int = Query(default=20, ge=1, le=100),
-    skip: int = Query(default=0, ge=0),
+    skip: int = Query(default=0, ge=0, le=100_000),
     # get_current_user (not optional): unlike /custom-run, viewing history
     # always requires being logged in — there's nothing to show otherwise.
     user: dict = Depends(get_current_user),
@@ -146,7 +148,8 @@ async def get_history(
 ):
     cursor = (
         simulations_collection.find({"user_id": user["_id"]})
-        .sort("created_at", -1)  # most recent first
+        # Most recent first; _id breaks ties so pages never repeat or skip rows.
+        .sort([("created_at", -1), ("_id", -1)])
         .skip(skip)
         .limit(limit)
     )

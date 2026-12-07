@@ -70,8 +70,13 @@ def _reset_email_text(reset_url: str) -> str:
 
 async def send_reset_email(to_email: str, reset_url: str) -> None:
     if not settings.resend_api_key:
-        # No API key configured (e.g. local dev) — log instead of failing the request.
-        logger.info("RESEND_API_KEY not set; reset link for %s: %s", to_email, reset_url)
+        # No API key configured — log instead of failing the request. The
+        # link itself (a live reset token) is only logged for local
+        # development, never on a deployed server's logs.
+        if settings.frontend_url.startswith(("http://localhost", "http://127.0.0.1")):
+            logger.info("RESEND_API_KEY not set; reset link: %s", reset_url)
+        else:
+            logger.warning("RESEND_API_KEY not set; a password reset email was not sent")
         return
 
     async with httpx.AsyncClient(timeout=10.0) as client:

@@ -210,6 +210,19 @@ describe("Account", () => {
       expect(screen.getByText("Coming soon to Pro")).toBeInTheDocument();
     });
 
+    it("sends a user whose payment failed to the portal, not to a second checkout", async () => {
+      const user = userEvent.setup();
+      useAuth.mockReturnValue({
+        user: { email: "rider@example.com", tier: "free", subscription_status: "past_due" },
+        loading: false,
+      });
+      api.createPortalSession.mockResolvedValue({ portal_url: "https://billing.stripe.com/portal/abc" });
+      renderAccount();
+      await user.click(screen.getByRole("button", { name: "Manage Subscription" }));
+      expect(api.createPortalSession).toHaveBeenCalled();
+      expect(api.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
     it("re-reads the plan from the server after returning from Checkout", async () => {
       const refreshUser = vi.fn().mockResolvedValue({ email: "rider@example.com", tier: "paid" });
       useAuth.mockReturnValue({ user: { email: "rider@example.com", tier: "free" }, loading: false, refreshUser });

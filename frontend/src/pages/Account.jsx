@@ -70,12 +70,18 @@ export default function Account() {
     }
   }
 
+  // A subscription waiting on payment is fixed in the Stripe portal (new
+  // card), not by buying a second one — the backend refuses that anyway.
+  const needsPayment = ["past_due", "unpaid", "incomplete"].includes(user.subscription_status);
+  const canManage = user.tier !== "free" || needsPayment;
+
   async function handleBillingClick() {
     setBillingError("");
     setBillingSubmitting(true);
     try {
-      const { checkout_url, portal_url } =
-        user.tier === "free" ? await api.createCheckoutSession() : await api.createPortalSession();
+      const { checkout_url, portal_url } = canManage
+        ? await api.createPortalSession()
+        : await api.createCheckoutSession();
       window.location.href = checkout_url || portal_url;
     } catch (err) {
       setBillingError(err.message);
@@ -147,7 +153,7 @@ export default function Account() {
               </ul>
             </div>
             <button type="button" className="primary-button" onClick={handleBillingClick} disabled={billingSubmitting}>
-              {billingSubmitting ? 'Please wait...' : user.tier === 'free' ? 'Upgrade' : 'Manage Subscription'}
+              {billingSubmitting ? 'Please wait...' : canManage ? 'Manage Subscription' : 'Upgrade'}
             </button>
           </div>
 

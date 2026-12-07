@@ -17,9 +17,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.config import settings
 from app.db import get_users_collection
 
-# bcrypt silently ignores/truncates bytes past 72 — capping the password
-# length here keeps every character a user types actually meaningful.
+# bcrypt only uses the first 72 bytes (and bcrypt>=5 raises past that), so
+# passwords are capped at 64 characters *and* 72 UTF-8 bytes: a 40-character
+# accented password is 80 bytes.
 MAX_PASSWORD_LENGTH = 64
+MAX_PASSWORD_BYTES = 72
+
+# A real bcrypt hash to check against when a login names an unknown email,
+# so "no such user" takes as long as "wrong password".
+_DUMMY_HASH = bcrypt.hashpw(b"not-a-real-password", bcrypt.gensalt()).decode("utf-8")
 
 # auto_error=False means a missing Authorization header doesn't raise by
 # itself — it lets get_optional_user() treat "no token" as "anonymous user"
@@ -33,8 +39,14 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
-def verify_password(password: str, password_hash: str) -> bool:
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+def verify_password(password: str, password_hash: str | None) -> bool:
+    """False for a wrong password, an over-long one (which can't match any
+    stored hash) or a missing hash; always does one bcrypt check."""
+    encoded = password.encode("utf-8")
+    if len(encoded) > MAX_PASSWORD_BYTES or password_hash is None:
+        bcrypt.checkpw(b"x", _DUMMY_HASH.encode("utf-8"))
+        return False
+    return bcrypt.checkpw(encoded, password_hash.encode("utf-8"))
 
 
 def create_access_token(user_id: str, token_version: int) -> str:
