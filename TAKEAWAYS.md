@@ -578,3 +578,63 @@ about 46% of the model's gain. Root cause, evidence, impact and the fix plan
 (rebuild from the raw export and retrain) are in
 [docs/data-alignment-bug.md](docs/data-alignment-bug.md). Phase 5 uses
 `race_key` as "a race" because the rest of the project does.
+
+## Polish and bug-fix run (2026-12-06)
+
+Two independent reviews (backend and frontend), then fixes test-first. Each
+backend fix has a test in `backend/tests/test_review_fixes.py`.
+
+The ones that mattered most:
+
+- **Password reset failed with a 500 every time in production.** pymongo
+  returns naive datetimes unless asked otherwise, and the expiry check
+  compared one with an aware `now`. The tests never caught it because the
+  fake database kept the aware value. The Mongo client is now `tz_aware=True`
+  (which also fixes dates going out without a timezone), and the check
+  normalises old values.
+- **The horse search ran user input as a regex.** `(` returned a 500, and a
+  10-character pattern could pin the server's CPU for minutes, with no login
+  and no rate limit needed. It's a plain-text match now, run off the event
+  loop.
+- **Billing races.**
+  - A double-clicked Upgrade could create two Stripe customers, so a payment
+    on the orphan never upgraded the user. Only one customer is kept now.
+  - Stripe delivers events out of order, so a late "incomplete" event could
+    downgrade a paying user. Handlers now re-read the subscription from
+    Stripe.
+  - Re-subscribing after a lapse took the money but kept the user free. A new
+    active subscription now replaces a lapsed one, and checkout is refused
+    while a payment is pending (fix the card in the portal instead).
+  - Also: a client-chosen `price_id` must be on an allowlist, Stripe errors
+    are a 502 rather than a 500, and webhooks are refused if no signing
+    secret is set.
+- **Sessions in the frontend.**
+  - A stale saved token bounced every page to /login.
+  - A server hiccup while Render was waking up deleted a valid token.
+  - Changing the password left a dead session that still looked logged in,
+    and its runs were silently not saved.
+  - All fixed: only a 401 clears the token, the password change signs back
+    in, and "not saved" is now shown from the server's `saved` flag.
+- **Smaller fixes:**
+  - History pages beyond the first 20, plus a loading state.
+  - The Random Horse buttons dropping horses on quick clicks.
+  - Stale search results overwriting newer ones.
+  - FastAPI 422 errors showing as "[object Object]".
+  - Accented passwords over bcrypt's 72-byte limit.
+  - The error screen not leaving on navigation.
+  - Unknown race conditions being accepted silently.
+  - The same horse being entered twice under two profile ids.
+  - Keyboard and screen-reader labels.
+  - Copy that said Pro "unlocks nothing" while race previews are Pro-only.
+- **Security housekeeping:**
+  - The training notebook had a Racing API username and password hardcoded.
+    They're removed from the current version, but they stay in git history,
+    so the key must be rotated.
+  - Reset links are no longer written to server logs outside local
+    development.
+
+Left as is (noted, low impact): the app-wide `ValueError` → 400 handler still
+echoes the message (the case that leaked library text, bcrypt's, is now
+validated before it gets there); per-IP rate limits behind Render's proxy;
+login and signup still reveal whether an email is registered through signup's
+409 (login timing no longer does).
