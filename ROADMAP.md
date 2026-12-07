@@ -137,12 +137,14 @@ Tasks:
 
 ## Phase 5 (optional) — Text-to-SQL "ask the data" (one weekend)
 
-- [ ] Load `test_races.csv` into DuckDB, a local file database that needs no server.
-- [ ] LLM writes SQL from a question, e.g. "which trainers win most in Class 1 turf sprints?"
-- [ ] **Schema check before running anything:** parse the SQL with `sqlglot`, extract every table and column, and confirm each exists in DuckDB's `information_schema`. Allow only read queries (`SELECT`). Retry once with the error message, then refuse.
-- [ ] Eval set of ~30 questions with hand-written reference SQL, reporting execution accuracy, invalid-SQL-caught rate and refusal rate.
+- [x] Load `test_races.csv` into DuckDB, a local file database that needs no server.
+- [x] LLM writes SQL from a question, e.g. "which trainers win most in Class 1 turf sprints?"
+- [x] **Schema check before running anything:** parse the SQL with `sqlglot`, extract every table and column, and confirm each exists in DuckDB's `information_schema`. Allow only read queries (`SELECT`). Retry once with the error message, then refuse.
+- [x] Eval set of ~30 questions with hand-written reference SQL, reporting execution accuracy, invalid-SQL-caught rate and refusal rate.
 
 **Done when:** those metrics are in `TAKEAWAYS.md`.
+
+**Status (2026-12-06):** done on branch `phase-5-text-to-sql`, offline only (CLI + eval; duckdb/sqlglot are dev dependencies). 38 questions × 3 runs with local qwen: 76.7% execution accuracy, 83.3% correct refusals, 1.1% false refusals, 33/33 planted invalid queries caught. The model mostly fails by counting runner rows as races. Found along the way: `race_key` merges races from different courses (affects earlier phases). Details in `TAKEAWAYS.md`.
 
 ---
 
@@ -153,4 +155,4 @@ Replace X/Y/Z with measured numbers from `TAKEAWAYS.md`.
 - **Phase 1:** Benchmarked direct LLM ranking against the trained XGBRanker on ~300 held-out races (3 runs each, with schema-validated JSON output); the LLM reached ~15% top-1 (random-guess level) vs. 38.5% for the market favorite, and a name-anonymization test checked whether it was recognizing famous races.
 - **Phases 2 + 3:** Built a race analyst agent that calls the XGBRanker and race data as tools, and fact-checks every generated claim (values and comparisons) against the dataset, cutting unsupported claims from 15.6% of generated claims to 0% of shown claims on a 50-race eval (40/40 hand-audited shown claims true).
 - **Phase 4:** Built fact-checked race previews for paid users (feature flag, tier gating, rate, concurrency and time limits), running on a local model at $0 and kept off in production until a hosted backend is funded.
-- **Phase 5:** Built a text-to-SQL agent that checks every table and column against the live schema before running a query, catching X% of invalid queries on a 30-question eval set.
+- **Phase 5:** Built a text-to-SQL agent over DuckDB that checks every query against the live schema and allows only single read-only statements before anything runs (33/33 planted invalid or unsafe queries caught); on a 38-question eval it reached 76.7% execution accuracy and 83% correct refusals with a local 9B model.

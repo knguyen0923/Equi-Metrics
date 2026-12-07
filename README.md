@@ -114,6 +114,24 @@ feature are in `backend/scripts/` (`eval_llm_ranker.py`,
 `eval_race_agent.py`, `eval_previews.py`), with results in
 [TAKEAWAYS.md](TAKEAWAYS.md).
 
+### Ask the data (text-to-SQL, offline)
+
+A command-line experiment, not part of the app: ask a question in plain
+English and a local LLM writes SQL against the held-out races, loaded into
+an in-memory [DuckDB](https://duckdb.org). Before anything runs, the query
+is parsed with [sqlglot](https://github.com/tobymao/sqlglot) and checked:
+one read-only `SELECT`, and only tables and columns that exist (see
+[backend/app/llm/sql_check.py](backend/app/llm/sql_check.py)). The database
+also has file and network access switched off. A rejected query goes back to
+the LLM once with the problem; if it still fails, the answer is a refusal.
+
+```bash
+cd backend
+pip install -r requirements-dev.txt   # duckdb and sqlglot are dev-only
+python -m scripts.ask_data "which trainers win most in Class 1 turf sprints?"
+python -m scripts.eval_text_to_sql run --runs 3   # 38-question eval, needs Ollama
+```
+
 ## Deployment
 
 - **Backend** → Render, via [render.yaml](render.yaml) (`uvicorn app.main:app`).

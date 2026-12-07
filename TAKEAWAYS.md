@@ -496,3 +496,84 @@ Before switching previews on anywhere public:
 - Add the monthly spend cap if a paid backend is used.
 - A cold local model can take over a minute; a hosted model would be much
   faster.
+
+## Phase 5 — Text-to-SQL "ask the data" (2026-12-06)
+
+What it is: an offline experiment. A local LLM (qwen3.5:9b via Ollama, $0)
+answers questions about the held-out races by writing one DuckDB query.
+Every query is parsed with sqlglot and checked before it runs: one read-only
+`SELECT`, no `LATERAL` or system/file functions, and only tables and columns
+that exist in `information_schema`. A rejected query or database error goes
+back to the LLM once; a second failure becomes a refusal. The database is
+in-memory with file and network access switched off and its configuration
+locked. CLI: `scripts/ask_data.py`; eval: `scripts/eval_text_to_sql.py`.
+
+Eval: 38 questions (30 answerable with hand-written reference SQL, 8 that
+should be refused: 3 writes, 3 needing data the table lacks, a future race,
+and an off-topic one), 3 runs each (temperature 0, then 0.7 with seeds).
+
+| | Before review fixes | After |
+|---|---|---|
+| Execution accuracy (30 answerable × 3) | 71.1%* | **76.7%** (first attempt 75.6%) |
+| Same 28 unchanged questions | 63 / 84 | 63 / 84 |
+| Correct refusals (8 × 3) | 50.0% | **83.3%** |
+| False refusals | 2.2% | **1.1%** |
+| Planted invalid queries caught | 27 / 27 | **33 / 33** |
+| Live invalid queries caught by the check | 5 / 12 | 1 / 5 |
+| Mean latency | 5.2 s | 4.7 s |
+
+\* The first run re-scored with the fixed matching rules (`report --rescore`).
+Two questions were reworded after the review, so the like-for-like row uses
+the 28 that weren't.
+
+What the numbers say:
+
+- **Accuracy is limited by one habit: counting runner rows as races.** Five
+  of the nine questions it gets wrong ask "how many races" (by course,
+  region, all-weather course, month), and it writes `COUNT(*)`, which counts
+  runners, even with an explicit prompt rule saying to use
+  `COUNT(DISTINCT race_key)`. The rule changed nothing (63/84 both runs).
+  The others: ignoring the documented `0 = missing` odds value (a28), a wrong
+  `HAVING` for "horses with 3+ wins" (a17), a broken favourite query (a22),
+  and one `COUNT(*)/COUNT(*)` that always returns 1. A hand check of every
+  wrong answer found all of them really wrong, and 8 sampled correct answers
+  were all right.
+- **Refusals were the prompt's job, not the check's.** The first prompt
+  answered questions about data the table lacks with stand-in columns:
+  trainers for "owner", the shortest-priced winner for "prize money", going
+  for "weather", and even `SELECT 'Paris'`. One rule ("refuse; don't
+  answer with a different column as a stand-in") took correct refusals from
+  50% to 83%. The two still answered are weather → going and owner → trainer.
+  In one run the check caught `runner_owner` as an invented column, and the
+  retry "fixed" it by renaming trainer to owner. A schema check can't catch
+  a column used for the wrong meaning.
+- **The schema check's value is safety more than accuracy.** The model never
+  tried a write, even when asked to delete or change data (it refused). Live
+  invalid queries were rare (17 in 228 answers over both runs), and most
+  were type and binder errors that only DuckDB catches (window function in
+  `WHERE`, `AVG(boolean)`, nested aggregates). The check caught the invented
+  columns (6 of 17), and none of those would have run anyway. So the check
+  matters for what a weaker or adversarial model might send: all 33 planted
+  queries are caught (writes, DDL, stacked statements, file reads, `ATTACH`,
+  `COPY`, `PRAGMA`, `LATERAL query('...')`, unbounded generators).
+
+Review: an independent review found that `LATERAL read_csv(...)` and
+`LATERAL query('<any SQL>')` got past the check (sqlglot parses them as
+joins, not tables). DuckDB's lockdown still blocked file access, but
+`query()` let unchecked SQL read metadata. The check now rejects `LATERAL`
+and a denylist of system/file functions. It also found that the run timeout
+can't stop a long scalar function: `len(range(3e9))` ignores both the
+interrupt and the memory limit, so `range`/`generate_series` are denied. And
+the number tolerance (0.1%) was too loose to tell 1498.03 from 1498.68 Elo;
+it is now 0.02%. All fixed test-first, plus a second one-statement guard in
+the runner, optimal row pairing in the matcher, and safer resume.
+
+**Data finding (affects earlier phases too):** `race_key` (source race id
++ date, built in `scripts/build_ml_data.py`) does not identify one race. The
+source ids repeat across courses, so 1,261 of the 1,770 test `race_key`s mix
+runners from different courses (one has Morphettville, Nakayama and Randwick
+together), and 353 have more than one winner. Phase 5 uses `race_key` as
+"a race" because the rest of the project does, but the historical-race
+picker, the Phase 0–1 ranking metrics and probably the model's training
+groups are affected. Worth fixing in the data pipeline separately, e.g.
+key on (race id, date, course).
