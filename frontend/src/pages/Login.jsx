@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { useAuth } from "../context/useAuth";
 import { api } from "../lib/api";
@@ -16,6 +16,12 @@ export default function Login() {
 
   const { login, signup } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  // api.js sends a 401 here as /login?expired=1; pages that bounce a
+  // logged-out user here pass {state: {from}} so login can return them.
+  const sessionExpired = searchParams.get("expired") === "1";
+  const returnTo = location.state?.from || "/";
 
   function switchMode(next) {
     setMode(next);
@@ -34,10 +40,10 @@ export default function Login() {
     try {
       if (mode === "login") {
         await login(email, password);
-        navigate("/");
+        navigate(returnTo, { replace: true });
       } else if (mode === "signup") {
         await signup(email, password);
-        navigate("/");
+        navigate(returnTo, { replace: true });
       } else {
         // Forgot-password: the backend always responds the same way whether
         // or not the email is registered, so there's no way to tell from
@@ -58,7 +64,7 @@ export default function Login() {
       ? "Enter your email to receive a reset link."
       : mode === "signup"
       ? "Sign up to save your simulations and track your history."
-      : "Log in to access your saved models.";
+      : "Log in to see your saved simulations.";
 
   return (
     <>
@@ -68,6 +74,11 @@ export default function Login() {
           <div className="section-heading" style={{ textAlign: 'center' }}>
             <h2>{heading}</h2>
             <p style={{ color: 'var(--text-muted)' }}>{subheading}</p>
+            {sessionExpired && mode === "login" && (
+              <p role="status" style={{ color: 'var(--orange-light)', fontSize: '0.85rem' }}>
+                Your session expired. Please log in again.
+              </p>
+            )}
           </div>
 
           <form className="form-grid" style={{ gridTemplateColumns: '1fr', gap: '8px' }} onSubmit={handleSubmit}>
@@ -76,6 +87,7 @@ export default function Login() {
               id="login-email"
               type="email"
               placeholder="Email address"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -89,6 +101,7 @@ export default function Login() {
                   id="login-password"
                   type="password"
                   placeholder="Password"
+                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
                   required
                   minLength={8}
                   value={password}
@@ -117,8 +130,8 @@ export default function Login() {
               </>
             )}
 
-            {error && <p style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{error}</p>}
-            {info && <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{info}</p>}
+            {error && <p role="alert" style={{ color: 'var(--orange)', fontSize: '0.85rem' }}>{error}</p>}
+            {info && <p role="status" style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{info}</p>}
 
             <button type="submit" style={{ marginTop: '10px' }} disabled={submitting}>
               {submitting

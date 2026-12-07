@@ -4,10 +4,15 @@ import Results from "./Results";
 import { useAuth } from "../context/useAuth";
 import { api } from "../lib/api";
 
+const PAGE_SIZE = 20;
+
 export default function History() {
   const { user, loading } = useAuth();
   const [simulations, setSimulations] = useState([]);
   const [error, setError] = useState("");
+  const [listLoading, setListLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -22,11 +27,32 @@ export default function History() {
   // Re-runs if `user` changes, e.g. after logging in while already on this page.
   useEffect(() => {
     if (!user) return;
+    let ignore = false;
     api
-      .getHistory()
-      .then(setSimulations)
-      .catch((err) => setError(err.message));
+      .getHistory({ skip: 0, limit: PAGE_SIZE })
+      .then((page) => {
+        if (ignore) return;
+        setSimulations(page);
+        setHasMore(page.length === PAGE_SIZE);
+      })
+      .catch((err) => !ignore && setError(err.message))
+      .finally(() => !ignore && setListLoading(false));
+    return () => {
+      ignore = true;
+    };
   }, [user]);
+
+  function loadMore() {
+    setLoadingMore(true);
+    api
+      .getHistory({ skip: simulations.length, limit: PAGE_SIZE })
+      .then((page) => {
+        setSimulations((prev) => [...prev, ...page]);
+        setHasMore(page.length === PAGE_SIZE);
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoadingMore(false));
+  }
 
   function handleRowClick(sim) {
     // Clicking the already-open row collapses it instead of re-fetching.
@@ -68,12 +94,16 @@ export default function History() {
           </div>
 
           {/* loading: still checking for a saved session, don't flash a "log in" prompt first */}
-          {loading ? null : !user ? (
+          {loading ? (
+            <p style={{ color: 'var(--text-muted)' }}>Loading…</p>
+          ) : !user ? (
             <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)', border: '1px dashed var(--border)', borderRadius: 'var(--radius-md)' }}>
               <p>Log in to view your simulation history.</p>
             </div>
-          ) : error ? (
-            <p style={{ color: 'var(--orange)' }}>{error}</p>
+          ) : error && simulations.length === 0 ? (
+            <p role="alert" style={{ color: 'var(--orange)' }}>{error}</p>
+          ) : listLoading ? (
+            <p role="status" style={{ color: 'var(--text-muted)' }}>Loading your simulations…</p>
           ) : simulations.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)', border: '1px dashed var(--border)', borderRadius: 'var(--radius-md)' }}>
               <p>No simulations yet — run one from the Home page while logged in.</p>
@@ -94,6 +124,14 @@ export default function History() {
                     <tr
                       key={sim.id}
                       onClick={() => handleRowClick(sim)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleRowClick(sim);
+                        }
+                      }}
+                      tabIndex={0}
+                      aria-expanded={selectedId === sim.id}
                       style={{
                         cursor: "pointer",
                         backgroundColor: selectedId === sim.id ? 'var(--bg-card-soft)' : 'transparent',
@@ -107,6 +145,14 @@ export default function History() {
                   ))}
                 </tbody>
               </table>
+              {error && <p role="alert" style={{ color: 'var(--orange)', padding: '0 16px' }}>{error}</p>}
+              {hasMore && (
+                <div style={{ textAlign: 'center', padding: '12px' }}>
+                  <button type="button" className="primary-button" onClick={loadMore} disabled={loadingMore}>
+                    {loadingMore ? "Loading…" : "Load more"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

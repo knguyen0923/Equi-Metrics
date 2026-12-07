@@ -128,4 +128,38 @@ describe("Login", () => {
 
     expect(screen.getByRole("heading", { name: "Welcome Back" })).toBeInTheDocument();
   });
+
+  it("explains why the user landed here after a session expired", () => {
+    render(
+      <MemoryRouter initialEntries={["/login?expired=1"]}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/session expired/i)).toBeInTheDocument();
+  });
+
+  it("returns to the page that sent the user to log in", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/login", state: { from: "/account" } }]}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/account" element={<p>Account page</p>} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await user.type(screen.getByLabelText("Email address"), "rider@example.com");
+    await user.type(screen.getByLabelText("Password"), "correcthorse123");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    expect(await screen.findByText("Account page")).toBeInTheDocument();
+  });
+
+  it("uses saved-simulations copy and autocomplete hints", () => {
+    renderLogin();
+    expect(screen.getByText(/saved simulations/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Email address")).toHaveAttribute("autocomplete", "email");
+    expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "current-password");
+  });
 });

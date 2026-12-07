@@ -273,6 +273,28 @@ a {
   cursor: not-allowed;
 }
 
+/* Stand-alone buttons outside .form-grid (Account billing, the error
+   screen) — same look as the form buttons instead of browser defaults. */
+.primary-button {
+  background: linear-gradient(135deg, var(--orange), var(--orange-light));
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-weight: 900;
+  font-size: 0.95rem;
+  padding: 12px 22px;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.primary-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* Search input (e.g. the horse search in CustomRaceSetup) — previously
    unstyled (plain browser default), so it looked tiny and out of place next
    to the .form-grid inputs above it. Sized a little larger than those since

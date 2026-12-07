@@ -9,8 +9,7 @@ export default function Results({ data }) {
         <p className="eyebrow">Simulation Results</p>
         <h2>Predicted Race Outcome</h2>
         <p>
-          Results are ranked using the selected machine learning model and shown
-          by predicted finishing order.
+          Ranked by the XGBRanker model, in predicted finishing order.
         </p>
       </div>
 
@@ -40,7 +39,7 @@ export default function Results({ data }) {
             return (
               <article
                 className={`race-card-row${isWinner ? " race-card-row--winner" : ""}`}
-                key={horse.horse}
+                key={horse.rank}
               >
                 <div className={`race-card-badge${isWinner ? " race-card-badge--winner" : ""}`}>
                   {horse.rank}

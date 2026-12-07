@@ -14,16 +14,36 @@ export function AuthProvider({ children }) {
 
   // On first mount, if a token was saved from a previous session, verify it
   // still works and fetch the user it belongs to (restores login across
-  // page refreshes). If the token's stale/invalid, api.me() rejects and the
-  // stale token is cleared.
+  // page refreshes). Only a 401 means the token is stale and gets cleared;
+  // a network error or 5xx (e.g. the host waking up) keeps it, so the next
+  // page load can try again instead of logging the user out.
   useEffect(() => {
     const token = getToken();
     if (!token) return;
     api
       .me()
       .then(setUser)
-      .catch(() => clearToken())
+      .catch((err) => {
+        if (err.status === 401) clearToken();
+      })
       .finally(() => setLoading(false));
+  }, []);
+
+  // Re-reads the user from the server, e.g. after Stripe checkout changes
+  // the tier. Returns the fresh user (or null if the session is gone).
+  const refreshUser = useCallback(async () => {
+    try {
+      const fresh = await api.me();
+      setUser(fresh);
+      return fresh;
+    } catch (err) {
+      if (err.status === 401) {
+        clearToken();
+        setUser(null);
+        return null;
+      }
+      throw err;
+    }
   }, []);
 
   const login = useCallback(async (email, password) => {
@@ -44,7 +64,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, signup, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

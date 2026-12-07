@@ -79,10 +79,54 @@ describe("request()", () => {
     try {
       await expect(api.getHistory()).rejects.toThrow("Session expired");
       expect(getToken()).toBeNull();
-      expect(assignMock).toHaveBeenCalledWith("/login");
+      expect(assignMock).toHaveBeenCalledWith("/login?expired=1");
     } finally {
       window.location = originalLocation;
     }
+  });
+
+  it("api.me() on a 401 rejects with status 401 but does not redirect (the caller decides)", async () => {
+    setToken("stale-token");
+    mockFetchOnce({ ok: false, status: 401, body: { detail: "Could not validate credentials" } });
+    const originalLocation = window.location;
+    const assignMock = vi.fn();
+    delete window.location;
+    window.location = { ...originalLocation, assign: assignMock };
+    try {
+      await expect(api.me()).rejects.toMatchObject({ status: 401 });
+      expect(assignMock).not.toHaveBeenCalled();
+    } finally {
+      window.location = originalLocation;
+    }
+  });
+
+  it("error responses carry the HTTP status", async () => {
+    mockFetchOnce({ ok: false, status: 503, body: { detail: "busy" } });
+    await expect(api.getStats()).rejects.toMatchObject({ status: 503, message: "busy" });
+  });
+
+  it("on a 422 validation error: shows FastAPI's messages instead of [object Object]", async () => {
+    mockFetchOnce({
+      ok: false,
+      status: 422,
+      body: { detail: [{ loc: ["body", "email"], msg: "value is not a valid email address: The domain name b is not valid", type: "value_error" }] },
+    });
+    await expect(api.signup("a@b", "password123")).rejects.toThrow("value is not a valid email address");
+  });
+
+  it("only sends a JSON Content-Type when there is a body (GETs skip the CORS preflight)", async () => {
+    const fetchSpy = mockFetchOnce({ body: [] });
+    await api.searchHorses("abc");
+    expect(fetchSpy.mock.calls[0][1].headers["Content-Type"]).toBeUndefined();
+    mockFetchOnce({ body: {} });
+    await api.login("a@b.co", "x");
+    expect(globalThis.fetch.mock.calls[0][1].headers["Content-Type"]).toBe("application/json");
+  });
+
+  it("getHistory passes skip and limit", async () => {
+    const fetchSpy = mockFetchOnce({ body: [] });
+    await api.getHistory({ skip: 20, limit: 20 });
+    expect(fetchSpy.mock.calls[0][0]).toContain("/simulations/history?skip=20&limit=20");
   });
 
   it("on a non-401 error response: throws the server's detail message", async () => {
