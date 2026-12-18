@@ -42,8 +42,6 @@ what's half-finished (with file paths), and the exact next step. Reset it to
   <!-- TODO(owner): confirm whether this has been done. -->
 - Before turning previews on publicly: a hosted LLM backend, a monthly spend
   cap, and per-user (not per-IP) rate limits.
-- README intro still says you can "pick a real historical race"; Real Race
-  mode was removed (commit `20a6937`), so that line is out of date.
 
 ## Last updated
 

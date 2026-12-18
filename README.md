@@ -6,9 +6,9 @@ API: [equi-metrics-api.onrender.com/docs](https://equi-metrics-api.onrender.com/
 A horse racing prediction platform. Started as a capstone ML project —
 Elo ratings and pedigree features (sire/damsire/dam stats) trained against
 several ranking models (XGBRanker, CatBoost, LightGBM, a tuned neural
-network) — and grew into a hostable full-stack app: pick a real historical
-race or assemble a hypothetical one from real horses, run the model, and
-see the predicted finishing order.
+network) — and grew into a hostable full-stack app: assemble a
+hypothetical race from real horses, run the model, and see the predicted
+finishing order.
 
 ## How it's put together
 
@@ -25,16 +25,17 @@ for comparison in the UI, but aren't runnable. See
 layer and [Equi_Metrics.ipynb](Equi_Metrics.ipynb) for how the models were
 trained and evaluated.
 
-Predictions run against real historical races the model was **never
-trained on** (a held-out chronological 20% split), not hypothetical future
-races — there's no live race-card data source wired up yet. You can still
-build a hypothetical field from real horses via the custom race builder;
-see the module docstring in `registry.py` for how that's scored.
+Races are built with the custom race builder: pick real horses (each
+seeded from its most recent real appearance — jockey, trainer, ratings,
+odds) and a race context, and the model ranks that field. Horse data comes
+from a held-out chronological 20% split the model was **never trained
+on**. There's no live race-card data source wired up yet. See the module
+docstring in `registry.py` for how a custom field is scored.
 
 > **Known data issue:** the training data has a row-alignment bug, so race
 > ids, horse names, pedigree, Elo and within-race ranks don't line up with
-> the result rows they sit on. A "race" in the picker can mix runners from
-> several real races. Root cause and fix plan:
+> the result rows they sit on, so a horse's seeded profile can carry
+> another runner's details. Root cause and fix plan:
 > [docs/data-alignment-bug.md](docs/data-alignment-bug.md).
 
 ## Running it locally
